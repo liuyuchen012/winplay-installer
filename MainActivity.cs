@@ -617,9 +617,15 @@ namespace WinPlayInstaller
             {
                 // find 在部分设备的 su 环境不可用/受限：直接回退标准布局（OS3/OS4 引擎同构）
                 LogStore.Add("[engine] find 探测失败 out=[" + r.Output.Trim() + "] err=[" + r.Error.Trim() + "]，回退标准容器路径");
-                _driveC = PrefixDrive;
-                _prefix = EngineFiles + "/prefix";
-                return _driveC;
+                var standard = await RootShell.ExecAsync($"test -d '{PrefixDrive}' && echo OK");
+                if (standard.Output.Contains("OK"))
+                {
+                    _driveC = PrefixDrive;
+                    _prefix = EngineFiles + "/prefix";
+                    return _driveC;
+                }
+                LogStore.Add("[engine] 标准容器路径不存在：" + PrefixDrive);
+                return null;
             }
             if (found.Length > 5)
             {
@@ -643,8 +649,8 @@ namespace WinPlayInstaller
             Log("→ 修复引擎启动：清理残留 wine 进程…");
             if (_haveRoot)
             {
-                await RootShell.ExecAsync("for p in $(ps -A -o PID,ARGS | grep -iE 'wineserver|wine C' | awk '{print $1}'); do kill -9 $p 2>/dev/null; done; echo done");
-                Log("   残留 wine 已清理。");
+                var clean = await RootShell.ExecAsync("pids=$(ps -A -o PID=,COMM= | awk '$2 ~ /^(wine|wineserver|wine64|wineserver64)/ {print $1}' | tr '\\n' ' '); if [ -n \"$pids\" ]; then kill -9 $pids 2>/dev/null || true; fi; echo done");
+                Log(clean.Output.Contains("done") ? "   残留 wine 已清理。" : "   wine 清理命令未正常返回。");
             }
             else Log("   无 root：跳过清理（冷启动卡 99% 时可先手动关掉引擎再试）。");
             try
@@ -994,7 +1000,38 @@ echo __WINE_EXIT=$RC
                 DLog("[launch] exe=" + exe + " | cwd=" + cwdWin + " | cwdUnix=" + cwdUnix
                      + " | args=[" + args + "] | lang=" + lang);
 
-                await ResolveDriveAsync();
+                if (_haveRoot)
+                {
+                    var driveReady = await ResolveDriveAsync();
+                    if (driveReady == null)
+                    {
+                        Log("⚠ PC 引擎容器未就绪：正在触发官方初始化入口…");
+                        try
+                        {
+                            var warm = new Intent(Intent.ActionView, Android.Net.Uri.Parse("winplay://opensteam?appid=0&devmode=1"));
+                            warm.AddFlags(ActivityFlags.NewTask);
+                            StartActivity(warm);
+                        }
+                        catch (Exception ex) { Log("触发初始化失败：" + ex.Message); }
+
+                        for (int i = 0; i < 12 && driveReady == null; i++)
+                        {
+                            await Task.Delay(5000);
+                            driveReady = await ResolveDriveAsync();
+                            if (driveReady != null) break;
+                        }
+                        if (driveReady == null)
+                        {
+                            Log("✕ 引擎容器仍未就绪，请在引擎界面完成初始化后重试；不再直接发送启动请求。");
+                            return false;
+                        }
+                        Log("✔ 引擎容器已就绪，继续启动。");
+                    }
+                }
+                else
+                {
+                    await ResolveDriveAsync();
+                }
 
                 var forceScript = _forceScriptChk != null && _forceScriptChk.Checked;
                 if (!forceScript && LaunchViaIntent(exe, entry.DisplayName, args, cwdWin, lang))
