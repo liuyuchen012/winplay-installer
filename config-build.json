@@ -1,14 +1,14 @@
 {
-  "versionName": "1.0.5",
-  "versionCode": 2,
-  "prerelease": false,
+  "versionName": "1.0.6",
+  "versionCode": 3,
+  "prerelease": true,
   "draft": false,
-  "releaseName": "WinPlay Installer v1.0.5",
-  "tagName": "v1.0.5",
+  "releaseName": "WinPlay Installer v1.0.6",
+  "tagName": "v1.0.6",
   "releaseNotes": [
-    "新增 Wine 应用包管理器：安装、运行、重新安装、删除与扫描容器应用",
-    "安装后自动记录安装包路径、类型与安装目录，支持复用安装包重装",
-    "按设备运行时布局自动匹配 WinPlay 容器与属主信息",
-    "改用固定签名 keystore，保证后续版本签名一致"
+    "新增启动 Root 权限检测：未获取权限时全屏提示软件不可用并阻止继续操作",
+    "界面升级为玻璃拟态风格：半透明玻璃面板、渐变背景与圆角交互控件",
+    "优化应用管理、最近使用和日志面板的视觉层次",
+    "本版本以预发布（Pre-release）形式构建"
   ]
 }
