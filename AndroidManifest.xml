@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-          package="com.winplay.installer"
-          android:versionCode="1"
-          android:versionName="1.0">
+          package="com.winplay.installer">
   <uses-sdk android:minSdkVersion="30" />
   <uses-permission android:name="android.permission.INTERNET" />
   <!-- 申请「所有文件访问」：用于像 Winlator 一样直接读取 SD 卡/U 盘上的游戏目录与图标图片。

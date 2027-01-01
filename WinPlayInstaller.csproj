@@ -5,8 +5,8 @@
     <OutputType>Library</OutputType>
     <AndroidApplication>true</AndroidApplication>
     <ApplicationId>com.winplay.installer</ApplicationId>
-    <AndroidVersionCode>1</AndroidVersionCode>
-    <ApplicationVersion>1.0</ApplicationVersion>
+    <ApplicationVersion>2</ApplicationVersion>
+    <ApplicationDisplayVersion>1.0.5</ApplicationDisplayVersion>
     <AndroidManifest>AndroidManifest.xml</AndroidManifest>
     <SupportedOSPlatformVersion>30</SupportedOSPlatformVersion>
     <RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
@@ -19,5 +19,8 @@
     <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
     <AndroidFastDeploymentType></AndroidFastDeploymentType>
   </PropertyGroup>
+
+  <!-- 本地固定签名配置（不入库；CI 通过 GitHub Actions Secrets 注入） -->
+  <Import Project="signing.props" Condition="Exists('signing.props')" />
 
 </Project>

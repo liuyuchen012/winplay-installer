@@ -19,6 +19,7 @@
 - **启动任意 exe**：向 `com.xiaomi.winplay/.WineActivity` 发送带 `app_info` 的 Intent。该参数是小米私有 Parcelable `WinAppInfo`，本工具在自己的 APK 中声明了**同全限定名**的 `com.xiaomi.winplay.bean.WinAppInfo`（`WinAppInfo.cs`），按真实 `writeToParcel` 字节序（`String exePath → Int env.size → (key,value)* → Int isUnixPath`）逐字段写入，接收方引擎会用它自己的 CREATOR 正常解包。
 - **引擎官方初始化入口**：`winplay://opensteam?appid=0&devmode=1` deep link 会引导引擎完成首启初始化、组件下载与 Wine 会话创建——这是最稳定的启动路径，本工具的「Steam 一键快捷方式」即路由到它。
 - **桌面快捷方式**：`ShortcutManager.RequestPinShortcut` 的 `PersistableBundle` 不允许自定义 Parcelable，因此快捷方式只携带字符串参数，由应用内透明路由 Activity (`LaunchWinActivity`) 现场拼装 Intent 转发给引擎。
+- **设备适配**：按运行时探测到的 WinPlay 数据目录、`drive_c`、Wine 可执行文件和目录属主选择配置，不依赖手工选机型。不同 Android 用户目录及常见 prefix 布局会自动尝试；日志同时记录机型、系统和引擎版本，便于诊断未初始化或不支持的布局。
 
 ## 功能
 
@@ -31,7 +32,7 @@
 | ⑤⑥⑦ | 主程序路径、(手动)创建快捷方式、直接启动 |
 | ⑧ 一键 Steam 快捷方式 | 零 root，路由到引擎官方 deep link，点击即启动 Steam |
 | ⑨ 目录映射 | 给容器加 `E:` 及以后盘符，指向 SD 卡/U 盘任意目录（写入 wine 的 `dosdevices`，需 root） |
-| ⑩ 程序清单 | 按 `apps.json` 一键启动任意已解压的 exe，工作目录自动取 exe 所在文件夹，无需经过 `Download` |
+| ⑩ 应用管理（包管理器） | 「应用」页按 `apps.json` 管理 Wine 应用：一键运行、创建快捷方式、参数调整、**重新安装**（复用安装包）与**删除**（清理容器 C: 盘安装目录并移除记录）；支持「＋ 安装安装包」与「扫描容器应用」 |
 | ⑪ 最近使用 | 自动记录启动过的程序，可一键再次启动、单条删除 |
 
 ## 程序清单（apps.json）
@@ -55,10 +56,15 @@
     { "name": "示例游戏", "exe": "D:\\Games\\Sample\\sample.exe" },
     { "name": "某会社游戏", "exe": "D:\\Games\\A\\boot.exe", "icon": "D:\\Games\\A\\game.exe" },
     { "name": "日文 Galgame", "exe": "E:\\gal\\game.exe", "args": "-windowed", "lang": "ja_JP.UTF-8" },
-    { "name": "便携工具", "exe": "D:\\Tools\\tool.exe", "args": "-silent", "workdir": "D:\\Tools" }
+    { "name": "便携工具", "exe": "D:\\Tools\\tool.exe", "args": "-silent", "workdir": "D:\\Tools" },
+
+    // 包管理器安装后会自动补上 installer / installerType / installDir / installedAt / updatedAt
+    { "name": "7-Zip", "exe": "C:\\Program Files\\7-Zip\\7zFM.exe", "installer": "/sdcard/Download/7z-setup.exe", "installerType": "nsis", "installDir": "C:\\Program Files\\7-Zip" }
   ]
 }
 ```
+
+`installer`、`installerType`、`installDir`、`installedAt`、`updatedAt` 是包管理器使用的可选字段，旧 `apps.json` 不需要手写，应用会继续兼容。
 
 取值优先级：
 
@@ -73,12 +79,22 @@
 
 - 盘符从 `E:` 开始，`c:`（容器系统盘）与 `d:`（`/sdcard`）由引擎占用，配置里写了也会被忽略。
 - 目录映射需要 root；无 root 时只做路径重写，不会新增盘符。
-- **工作目录传给引擎用的 `WINPLAY_WORKDIR`/`PWD` 是从引擎接口反推的键名**。若实测游戏仍找不到自身文件，勾选清单页的「强制脚本方式运行」，改用 root 脚本 `cd` 到目录再启动，必定生效。
+- **工作目录传给引擎用的 `WINPLAY_WORKDIR`/`PWD` 是从引擎接口反推的键名**。若实测游戏仍找不到自身文件，勾选应用页的「强制脚本方式运行」，改用 root 脚本 `cd` 到目录再启动，必定生效。
 - 桌面快捷方式会带上工作目录与语言；但快捷方式 id 仍按创建时间生成，**修改名字或图标需要先长按删除旧快捷方式再重新创建**。
+
+### 应用管理（包管理器）
+
+底部「应用」页（原程序清单页）支持管理 Wine 容器内应用：
+
+- **＋ 安装安装包**：选择 exe / msi / zip。可自动静默安装的走 NSIS/MSI 流程，zip 解压到 `C:\apps\名称`；需要图形向导的安装器会打开引擎安装向导，完成后点「扫描容器应用」登记。安装成功后自动把安装包路径、类型与安装目录写入 `apps.json`。
+- **🔍 扫描容器应用**：扫描 `C:\` 下已安装的 exe（跳过 Windows 系统目录与卸载器/更新器），按目录登记为应用；已存在项只补充缺失的安装目录信息。
+- **▶ 运行 / 快捷 / 参数**：与原来清单页一致，运行时会记录到「最近使用」。
+- **↻ 重新安装**：复用记录的 `installer` 重新执行安装流程，保留应用参数、工作目录、语言与图标，并更新主程序路径。若安装包被移动/删除或扫描得到时没有记录安装包，会提示重新选择安装包。
+- **🗑 删除**：删除容器 `C:` 盘内该应用的安装目录，并从 `apps.json` 与「最近使用」中移除记录。目录不在 `C:`（例如 `D:` 盘共享存储）或没有 root 时，只移除管理记录，不删除原文件；如果目录内检测到 `unins*.exe`/`uninstall*.exe`，对话框会额外提供「运行卸载器」入口。
 
 ### root 说明
 
-② 自动静默安装、④ 便携解压需要 **root**（SukiSU / KernelSU），方式：以引擎数据目录 uid (`7100`) 调用引擎自带的 `wine` 执行安装器（注入引擎的 `WINEPREFIX`、`LD_LIBRARY_PATH`、`WINEDLLPATH` 环境）。应用启动时会检测 root 并引导到 SukiSU Superuser 页授权。③⑤⑥⑦⑧ 不需要 root。
+② 自动静默安装、④ 便携解压需要 **root**（SukiSU / KernelSU），方式：以自动探测到的引擎数据目录属主（默认 uid `7100`）调用引擎自带的 `wine` 执行安装器（注入引擎的 `WINEPREFIX`、`LD_LIBRARY_PATH`、`WINEDLLPATH` 环境）。应用启动时会检测 root 并引导到 SukiSU Superuser 页授权。③⑤⑥⑦⑧ 不需要 root。
 
 ## 环境要求
 
@@ -96,7 +112,34 @@ dotnet build -c Release
 adb install -r bin/Release/net10.0-android/com.winplay.installer-Signed.apk
 ```
 
-> 注意：修改源码后请 `rm -rf bin obj` 再构建（增量构建偶尔生成损坏的程序集存储，导致启动时 `UnsatisfiedLinkError`）；覆盖安装失败时先 `adb uninstall com.winplay.installer` 再装。
+> 注意：修改源码后请 `rm -rf bin obj` 再构建（增量构建偶尔生成损坏的程序集存储，导致启动时 `UnsatisfiedLinkError`）；首次切换到固定签名 keystore 时旧版本签名不同，需要先 `adb uninstall com.winplay.installer` 一次，之后可覆盖安装。
+
+### 版本与发布配置（config-build.json）
+
+项目根目录的 [config-build.json](config-build.json) 控制 GitHub Actions 的构建版本与 Release 信息：
+
+| 字段 | 说明 |
+|---|---|
+| `versionName` | Android `versionName`，也用于默认 tag / 标题 |
+| `versionCode` | Android `versionCode`（正整数） |
+| `prerelease` | 是否发布为预发布版本 |
+| `draft` | 是否保存为草稿 |
+| `releaseName` | Release 标题；省略时为 `WinPlay Installer v{versionName}` |
+| `tagName` | Release tag；省略时为 `v{versionName}` |
+| `releaseNotes` | 版本说明，字符串或字符串数组；构建发布时自动写入 Release 描述 |
+
+修改 `config-build.json` 并推送到 `main` 即可触发对应版本、预发布标记与 Release 说明；构建信息（版本、commit、workflow run）也会自动附加到描述中。发布新版本时请同步递增 `versionName`、`versionCode` 及 `tagName`（或留空由 `versionName` 推导），避免与已有 Release tag 冲突。
+
+### 固定签名
+
+仓库不再使用 Actions cache 里的临时 debug keystore。CI 构建使用以下 GitHub Actions Secrets：
+
+- `ANDROID_KEYSTORE_BASE64`
+- `ANDROID_KEYSTORE_PASSWORD`
+- `ANDROID_KEY_ALIAS`
+- `ANDROID_KEY_PASSWORD`
+
+本地构建可放置未入库的 `signing.props`（MSBuild 属性 `AndroidKeyStore` / `AndroidSigningKeyStore` / `AndroidSigningKeyAlias` / `AndroidSigningKeyPass` / `AndroidSigningStorePass`）以及 `signing/` 目录中的固定 keystore，项目会自动导入；请妥善备份 keystore 与密码。
 
 ## 使用示例（实测截图）
 

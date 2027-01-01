@@ -114,6 +114,8 @@ dotnet build -c Release -f net10.0-android
 bin\Release\net10.0-android\com.winplay.installer-Signed.apk
 ```
 
+> 固定签名：如果项目根目录存在未入库的 `signing.props`，构建会自动使用其中配置的固定 keystore 签名；CI 则从 GitHub Actions Secrets 读取同名签名配置。首次切换固定签名时，旧版本需要用 `adb uninstall com.winplay.installer` 卸载一次。
+
 ### 装到手机
 
 手机开「开发者选项 → USB 调试」，插线后：
@@ -177,9 +179,11 @@ adb logcat | Select-String -Pattern "winplay|wine"
 
 本仓库已配置 `.github/workflows/build-apk.yml`，推送代码即自动出包：
 
-1. 改完代码 `git push origin main`
+1. 改完代码并检查根目录 `config-build.json`（`versionName`、`versionCode`、`prerelease`、`releaseNotes` 等），然后 `git push origin main`
 2. 打开仓库 **Actions** 页，等 `build-apk` 变绿（约 5~10 分钟）
-3. 进入该次运行，页面底部 **Artifacts** → 下载 `winplay-installer-apk` → 解压得 APK
+3. 进入该次运行，页面底部 **Artifacts** → 下载 `winplay-installer-apk` → 解压得 APK；推送构建还会自动创建带版本说明的 GitHub Release
+
+> CI 签名依赖仓库 Actions Secrets：`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`。缺少时工作流会直接报错提示。
 
 代价：不能 `adb logcat` 抓真机日志，「工作目录是否生效」这类问题只能在手机上靠应用内日志判断
 （清单项写 `"args": "cmd /c cd > D:\\cwd.txt"`，跑完看文件内容）。

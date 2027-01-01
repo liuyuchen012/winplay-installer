@@ -23,3 +23,7 @@ gh_test.bin
 .idea/
 *.user
 devicelogin.log
+
+# 固定签名密钥（本地保留，CI 通过 GitHub Actions Secrets 注入）
+signing/
+signing.props

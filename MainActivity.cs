@@ -43,10 +43,23 @@ namespace WinPlayInstaller
     public class MainActivity : Activity
     {
         const int PickFileRequest = 42;
+        const int PackageInstallPickRequest = 44;
+        const int PackageInstallerPickRequest = 45;
 
-        const string EngineFiles = "/data/user/0/com.xiaomi.winplay/files";
-        const string PrefixDrive = EngineFiles + "/prefix/drive_c";
-        const string EngineUid = "7100";
+        const string EnginePackage = "com.xiaomi.winplay";
+        const string DefaultEngineFiles = "/data/user/0/com.xiaomi.winplay/files";
+        const string DefaultEngineOwner = "7100:7100";
+
+        sealed class InstallOutcome
+        {
+            public bool Ok;
+            public bool WizardLaunched;
+            public string MainExe;
+            public string RawMainExe;
+            public string InstallDir;
+            public string InstallerType;
+            public string Error;
+        }
 
         TextView _log;
         EditText _name;
@@ -83,9 +96,17 @@ namespace WinPlayInstaller
         int _pendingMountLetter = -1;   // 正在添加映射的盘符字符（选目录回调时用）
         const int TreeRequest = 43;     // 目录树选择请求码
 
-        string _driveC; // 引擎容器根目录（按机型探测，见 ResolveDriveAsync）
-        string _winePath; // 引擎 wine 可执行路径（OS3/OS4 探测，见 GetWinePathAsync）
+        string _driveC; // 引擎容器根目录（按设备运行时布局探测）
+        string _winePath; // 引擎 wine 可执行路径
         string _prefix; // 引擎 WINEPREFIX（drive_c 上级）
+        string _engineFiles;
+        string _engineOwner;
+        string _lastEngineProfileState;
+        AppEntry _pendingReinstallEntry;
+
+        string EngineFiles => _engineFiles ?? DefaultEngineFiles;
+        string PrefixDrive => EngineFiles + "/prefix/drive_c";
+        string EngineOwner => _engineOwner ?? DefaultEngineOwner;
 
         protected override void OnCreate(Bundle savedInstanceState)
         {
@@ -238,7 +259,7 @@ namespace WinPlayInstaller
             // ---- 底部导航栏（Bottom Navigation）----
             var navRow = new LinearLayout(this) { Orientation = Orientation.Horizontal, LayoutParameters = new LinearLayout.LayoutParams(-1, Dp(88)) };
             // 5 个 tab 文案必须短：navRow 高度固定 Dp(88)，长文案会被截断
-            var tabDef = new[] { new[] { "📦", "安装" }, new[] { "🧰", "工具" }, new[] { "🗂", "清单" }, new[] { "🕘", "最近" }, new[] { "📋", "日志" } };
+            var tabDef = new[] { new[] { "📦", "安装" }, new[] { "🧰", "工具" }, new[] { "🧩", "应用" }, new[] { "🕘", "最近" }, new[] { "📋", "日志" } };
             var tabViews = new (LinearLayout root, TextView label)[5];
             Color active = Color.Rgb(37, 99, 235), inactive = Color.Gray;
             for (int i = 0; i < 5; i++)
@@ -265,7 +286,7 @@ namespace WinPlayInstaller
                 // 五个页面共用一个 ScrollView，不重置会停在上一页的滚动位置、看起来像内容丢失
                 contentScroll.ScrollTo(0, 0);
 
-                // 切到清单/最近页时重新读盘，避免展示过期数据
+                // 切到应用/最近页时重新读盘，避免展示过期数据
                 if (idx == 2) _ = RefreshCatalogAsync();
                 if (idx == 3) _ = RefreshRecentAsync();
             }
@@ -362,6 +383,22 @@ namespace WinPlayInstaller
                 return;
             }
 
+            if (requestCode == PackageInstallPickRequest)
+            {
+                if (resultCode == Result.Ok && data?.Data != null)
+                    _ = HandlePackageInstallPickAsync(data.Data, QueryDisplayName(data.Data) ?? "installer.bin");
+                return;
+            }
+
+            if (requestCode == PackageInstallerPickRequest)
+            {
+                if (resultCode == Result.Ok && data?.Data != null)
+                    _ = HandleReinstallInstallerPickAsync(data.Data, QueryDisplayName(data.Data) ?? "installer.bin");
+                else
+                    _pendingReinstallEntry = null;
+                return;
+            }
+
             if (requestCode != PickFileRequest || resultCode != Result.Ok || data?.Data == null) return;
 
             var uri = data.Data;
@@ -443,7 +480,23 @@ namespace WinPlayInstaller
             var quiet = (_quietArgs.Text ?? "").Trim();
 
             Log("→ 开始自动安装：" + name);
-            if (!_haveRoot) { Log("✕ 自动安装需要 root（见上方说明），可改用③图形向导。"); return; }
+            var outcome = await RunAutoInstallCoreAsync(_pickedSharePath, name, quiet, createShortcut: true);
+            if (!outcome.Ok)
+            {
+                if (!outcome.WizardLaunched) Log("✕ 自动安装未完成：" + outcome.Error);
+                return;
+            }
+            _mainExe.Text = outcome.MainExe;
+            await RecordInstalledEntryAsync(name, _pickedSharePath, outcome);
+        }
+
+        async Task<InstallOutcome> RunAutoInstallCoreAsync(string installerPath, string name, string quiet,
+            bool createShortcut, AppEntry existing = null)
+        {
+            var result = new InstallOutcome();
+            if (string.IsNullOrWhiteSpace(installerPath)) { result.Error = "缺少安装包路径"; return result; }
+            if (!_haveRoot) { Log("✕ 自动安装需要 root（见上方说明），可改用图形安装向导。"); result.Error = "需要 root"; return result; }
+
             _driveC = await ResolveDriveAsync();
             if (_driveC == null)
             {
@@ -463,28 +516,37 @@ namespace WinPlayInstaller
                     var rd = await ResolveDriveAsync();
                     if (rd != null) { Log("✔ 引擎容器已就绪，继续安装…"); break; }
                 }
-                if (_driveC == null) { Log("✕ 初始化等待超时：请先到桌面打开任意 PC 应用（如 WPS Office PC）完成初始化，再重试②。"); return; }
+                if (_driveC == null)
+                {
+                    Log("✕ 初始化等待超时：请先到桌面打开任意 PC 应用（如 WPS Office PC）完成初始化，再重试。");
+                    result.Error = "引擎容器未初始化";
+                    return result;
+                }
             }
             var ck = await RootShell.ExecAsync($"test -d {_driveC} && echo OK || echo NO");
             if (!ck.Output.Contains("OK"))
             {
-                var dbg = await RootShell.ExecAsync("echo PWD=$PWD; id; ls -ld /data/user/0/com.xiaomi.winplay/files/prefix; ls -ld /data/user/0/com.xiaomi.winplay; ls /data/data 2>&1 | head -3; mountpoint -q /data && echo DATA_IS_MN || echo DATA_NOT_MN");
+                var dbg = await RootShell.ExecAsync($"echo PWD=$PWD; id; ls -ld '{EngineFiles}/prefix'; ls -ld '{System.IO.Path.GetDirectoryName(EngineFiles)}'; ls /data/data 2>&1 | head -3; mountpoint -q /data && echo DATA_IS_MN || echo DATA_NOT_MN");
                 Log("✕ 引擎容器检查失败 out=[" + ck.Output.Trim() + "] 诊断=[" + (dbg.Output + dbg.Error).Trim() + "]");
-                return;
+                result.Error = "引擎容器检查失败";
+                return result;
             }
 
-            var safe = Regex.Replace(name, @"[^a-zA-Z0-9_-]", "") + ".bin";
-            var r = await RootShell.ExecScriptAsync(new[]
+            var installerExt = IoPath.GetExtension(installerPath).ToLowerInvariant();
+            var safe = SafePackageFileName(name) + (installerExt == ".msi" ? ".msi" : ".bin");
+            var wpinstDir = (_driveC ?? PrefixDrive).TrimEnd('/') + "/wpinst";
+            var copy = await RootShell.ExecAsync(
+                $"mkdir -p {ShQuote(wpinstDir)} && cp {ShQuote(installerPath)} {ShQuote(wpinstDir + "/" + safe)} && (chown -R {EngineOwner} {ShQuote(wpinstDir)} 2>/dev/null || true) && echo COPY_OK");
+            if (!copy.Output.Contains("COPY_OK"))
             {
-                $"mkdir -p {(_driveC ?? PrefixDrive)}/wpinst",
-                $"cp '{_pickedSharePath}' {(_driveC ?? PrefixDrive)}/wpinst/{safe}",
-                $"chown -R {EngineUid}:{EngineUid} {(_driveC ?? PrefixDrive)}/wpinst",
-                "echo COPY_OK"
-            });
-            if (!r.Output.Contains("COPY_OK")) { Log("✕ 拷贝失败：" + r.Error); return; }
+                Log("✕ 拷贝失败：" + copy.Error);
+                result.Error = "拷贝安装包失败";
+                return result;
+            }
 
             var before = await ListExesAsync();
-            var type = await DetectInstallerAsync(safe);
+            var type = await DetectInstallerAsync(safe, installerPath);
+            result.InstallerType = type;
             Log("   安装器类型：" + type);
 
             bool ok = false; string detail = "";
@@ -505,9 +567,12 @@ namespace WinPlayInstaller
             }
             else if (type == "INNO")
             {
-                Log("   Inno Setup：无头静默不可用（引擎无图形驱动限制），请用③图形向导安装。");
-                LaunchWizard();
-                return;
+                Log("   Inno Setup：无头静默不可用（引擎无图形驱动限制），改用图形安装向导。");
+                LaunchWizard(installerPath, name);
+                await RootShell.ExecAsync($"rm -f {ShQuote(wpinstDir + "/" + safe)}");
+                result.WizardLaunched = true;
+                result.Error = "Inno Setup 需要图形向导安装";
+                return result;
             }
             else
             {
@@ -521,40 +586,66 @@ namespace WinPlayInstaller
             var after = await ListExesAsync();
             var newExes = after.Except(before).Where(p => !Regex.IsMatch(p, @"unins|uninst|setup\.tmp|crash|report|updater", RegexOptions.IgnoreCase)).Distinct().ToList();
 
+            if (newExes.Count == 0 && ok && existing != null && !string.IsNullOrWhiteSpace(existing.Exe))
+            {
+                var existingUnix = DosToUnix(NormalizePath(existing.Exe));
+                var existingCheck = await RootShell.ExecAsync($"test -f {ShQuote(existingUnix)} && echo OK");
+                if (existingCheck.Output.Contains("OK"))
+                {
+                    newExes.Add(NormalizePath(existing.Exe));
+                    Log("   重装未新增 exe，沿用原主程序：" + existing.Exe);
+                }
+            }
+
             if (newExes.Count == 0 && ok)
             {
                 Log("   未在标准目录发现新 exe，检查安装器所在目录…");
                 var rr0 = await RunWineAsync($"cmd /c dir /s /b C:\\\\wpinst\\\\*.exe");
                 var inwp = ParseExeLines(rr0.Output).Where(p => !Regex.IsMatch(p, @"unins|uninst", RegexOptions.IgnoreCase)).ToList();
-                if (inwp.Count > 0) newExes.AddRange(inwp.Select(ToDosPath));
+                if (inwp.Count > 0) newExes.AddRange(inwp.Select(p => p.Length > 1 && p[1] == ':' ? p : ContainerUnixToDos(p)));
             }
             if (!ok && newExes.Count == 0)
             {
-                Log("✕ 静默安装未成功：" + TakeSafe(detail, 400) + "。请改用③图形向导安装。");
-                return;
+                Log("✕ 静默安装未成功：" + TakeSafe(detail, 400) + "。请改用图形向导安装。");
+                await RootShell.ExecAsync($"rm -f {ShQuote(wpinstDir + "/" + safe)}");
+                result.Error = "静默安装未成功";
+                return result;
             }
             if (newExes.Count == 0)
             {
-                Log("✕ 已装但未发现新 exe，请在⑤手动填写主程序路径后点⑥。");
-                return;
+                Log("✕ 已装但未发现新 exe，请手动填写主程序路径后创建快捷方式。");
+                await RootShell.ExecAsync($"rm -f {ShQuote(wpinstDir + "/" + safe)}");
+                result.Error = "未发现新 exe";
+                return result;
             }
 
             var best = await PickMainBySizeAsync(newExes);
             var mainDos = best ?? newExes[0];
             // 引擎 runNewApp 不处理带空格的路径，自动转成无空格符号链接
             var linked = await EnsureNoSpacePathAsync(mainDos, name);
-            _mainExe.Text = linked;
             Log("✔ 识别主程序：" + mainDos + (linked != mainDos ? "  →（无空格链接）" + linked : ""));
 
-            await CreateShortcutAsync(name, _mainExe.Text);
-            await RootShell.ExecAsync($"rm -f {(_driveC ?? PrefixDrive)}/wpinst/{safe}");
+            if (createShortcut) await CreateShortcutAsync(name, linked);
+
+            var installDir = existing != null && !string.IsNullOrWhiteSpace(existing.InstallDir)
+                ? existing.InstallDir
+                : AppEntry.ExeDirOf(mainDos);
+
+            await RootShell.ExecAsync($"rm -f {ShQuote(wpinstDir + "/" + safe)}");
+            result.Ok = true;
+            result.MainExe = linked;
+            result.RawMainExe = mainDos;
+            result.InstallDir = installDir;
+            return result;
         }
 
-        async Task<string> DetectInstallerAsync(string safe)
+        async Task<string> DetectInstallerAsync(string safe, string installerPath = null)
         {
+            if (!string.IsNullOrWhiteSpace(installerPath)
+                && installerPath.EndsWith(".msi", StringComparison.OrdinalIgnoreCase)) return "MSI";
             try
             {
-                var r = await RootShell.ExecAsync($"head -c 65536 '{(_driveC ?? PrefixDrive)}/wpinst/{safe}' | tr -d '\\0'");
+                var r = await RootShell.ExecAsync($"head -c 65536 {ShQuote((_driveC ?? PrefixDrive).TrimEnd('/') + "/wpinst/" + safe)} | tr -d '\\0'");
                 var s = r.Output;
                 if (s.Contains("NullsoftInst")) return "NSIS";
                 if (s.Contains("InnoSetup")) return "INNO";
@@ -565,9 +656,14 @@ namespace WinPlayInstaller
 
         async Task<List<string>> ListExesAsync()
         {
+            var drive = (_driveC ?? PrefixDrive).TrimEnd('/');
             var r = await RootShell.ExecAsync(
-                $"cd '{(_driveC ?? PrefixDrive)}' && find . -path ./unix -prune -o -type f -iname '*.exe' -print 2>/dev/null | sort");
-            return ParseExeLines(r.Output).Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
+                $"cd {ShQuote(drive)} && find . -path ./unix -prune -o -type f -iname '*.exe' -print 2>/dev/null | sort");
+            return ParseExeLines(r.Output)
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Select(p => p.StartsWith("./") ? ContainerUnixToDos(drive + "/" + p.Substring(2)) : ContainerUnixToDos(p))
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .ToList();
         }
 
         static IEnumerable<string> ParseExeLines(string s) =>
@@ -579,7 +675,7 @@ namespace WinPlayInstaller
             foreach (var d in dosList)
             {
                 var unix = DosToUnix(d);
-                var r = await RootShell.ExecAsync($"stat -c %s '{unix}'");
+                var r = await RootShell.ExecAsync($"stat -c %s {ShQuote(unix)}");
                 if (long.TryParse(r.Output.Trim(), out var sz) && sz > bestSize) { bestSize = sz; best = d; }
             }
             return best;
@@ -592,55 +688,121 @@ namespace WinPlayInstaller
                 // 无空格但已是标准路径，直接用
                 return dosPath;
             }
-            var safe = Regex.Replace(string.IsNullOrWhiteSpace(name) ? "app" : name, @"[^a-zA-Z0-9_-]", "");
+            var safe = SafePackageFileName(name);
             try
             {
                 var dir = dosPath.Substring(0, Math.Max(dosPath.LastIndexOf('\\'), 0));
                 var file = dosPath.Substring(dosPath.LastIndexOf('\\') + 1);
                 var linkDir = "C:\\apps\\" + safe;
+                var appsUnix = (_driveC ?? PrefixDrive).TrimEnd('/') + "/apps";
+                var linkUnix = appsUnix + "/" + safe;
                 var r = await RootShell.ExecAsync(
-                    $"mkdir -p {(_driveC ?? PrefixDrive)}/apps && rm -rf '{(_driveC ?? PrefixDrive)}/apps/{safe}' && ln -sfn '{DosToUnix(dir)}' '{(_driveC ?? PrefixDrive)}/apps/{safe}' && ls -la '{(_driveC ?? PrefixDrive)}/apps/{safe}/{file}' && echo LN_OK");
+                    $"mkdir -p {ShQuote(appsUnix)} && rm -rf {ShQuote(linkUnix)} && ln -sfn {ShQuote(DosToUnix(dir))} {ShQuote(linkUnix)} && ls -la {ShQuote(linkUnix + "/" + file)} && echo LN_OK");
                 if (r.Output.Contains("LN_OK")) return linkDir + "\\" + file;
             }
             catch { }
             return dosPath;
         }
 
-        // 探测引擎容器根目录：兼容不同机型/系统版本的引擎目录布局（Issue #2）
+        static string SafePackageFileName(string name)
+        {
+            var safe = Regex.Replace(name ?? "", @"[^a-zA-Z0-9_-]", "");
+            return string.IsNullOrWhiteSpace(safe) ? "app_" + Guid.NewGuid().ToString("N").Substring(0, 8) : safe;
+        }
+
+        static string ShQuote(string s) => "'" + (s ?? "").Replace("'", "'\\''") + "'";
+
+        string ContainerUnixToDos(string unixPath)
+        {
+            if (string.IsNullOrWhiteSpace(unixPath)) return "";
+            var p = unixPath.Trim();
+            var drive = (_driveC ?? PrefixDrive).TrimEnd('/');
+            if (p.StartsWith(drive + "/", StringComparison.Ordinal))
+                return "C:\\" + p.Substring(drive.Length + 1).Replace('/', '\\');
+            if (p.StartsWith("/storage/emulated/0/") || p.StartsWith("/sdcard/")) return ToDosPath(p);
+            return p;
+        }
+
+        // 按设备上实际存在的引擎目录和容器标记选择布局，避免依赖固定机型名单。
         async Task<string> ResolveDriveAsync()
         {
             if (_driveC != null) return _driveC;
             if (!_haveRoot) return PrefixDrive;
-            var r = await RootShell.ExecAsync($"find /data/user/0/com.xiaomi.winplay -maxdepth 3 -type d -name drive_c 2>/dev/null | head -1");
-            var found = r.Output.Trim();
-            if (found.Length <= 5)
+
+            var probe = await RootShell.ExecAsync(@"first=
+for d in /data/user/*/com.xiaomi.winplay/files /data/user_de/*/com.xiaomi.winplay/files /data/data/com.xiaomi.winplay/files; do
+    [ -d ""$d"" ] || continue
+    [ -n ""$first"" ] || first=$d
+    drive=$(find ""$d"" -maxdepth 6 -type d -name drive_c 2>/dev/null | head -1)
+    if [ -z ""$drive"" ]; then
+        for candidate in ""$d/prefix/drive_c"" ""$d/prefixes/default/drive_c"" ""$d/containers/default/drive_c""; do
+            if [ -d ""$candidate"" ]; then drive=$candidate; break; fi
+        done
+    fi
+    if [ -n ""$drive"" ]; then
+        owner=$(stat -c '%u:%g' ""$d"" 2>/dev/null)
+        printf 'WP_FILES=%s\nWP_DRIVE=%s\nWP_OWNER=%s\n' ""$d"" ""$drive"" ""$owner""
+        exit 0
+    fi
+done
+if [ -n ""$first"" ]; then
+    owner=$(stat -c '%u:%g' ""$first"" 2>/dev/null)
+    printf 'WP_FILES=%s\nWP_OWNER=%s\n' ""$first"" ""$owner""
+fi");
+
+            string ReadProbe(string key) =>
+                ReadProbeValue(probe.Output, key);
+
+            static string ReadProbeValue(string output, string key)
             {
-                // find 在部分设备的 su 环境不可用/受限：直接回退标准布局（OS3/OS4 引擎同构）
-                LogStore.Add("[engine] find 探测失败 out=[" + r.Output.Trim() + "] err=[" + r.Error.Trim() + "]，回退标准容器路径");
-                var standard = await RootShell.ExecAsync($"test -d '{PrefixDrive}' && echo OK");
-                if (standard.Output.Contains("OK"))
-                {
-                    _driveC = PrefixDrive;
-                    _prefix = EngineFiles + "/prefix";
-                    return _driveC;
-                }
-                LogStore.Add("[engine] 标准容器路径不存在：" + PrefixDrive);
-                return null;
+                var line = output.Split('\n')
+                    .Select(line => line.Trim())
+                    .FirstOrDefault(line => line.StartsWith(key + "=", StringComparison.Ordinal));
+                return line == null ? null : line.Substring(key.Length + 1);
             }
-            if (found.Length > 5)
+
+            var files = ReadProbe("WP_FILES");
+            var found = ReadProbe("WP_DRIVE");
+            var owner = ReadProbe("WP_OWNER");
+            if (!string.IsNullOrWhiteSpace(files))
+            {
+                _engineFiles = files;
+                _engineOwner = string.IsNullOrWhiteSpace(owner) ? DefaultEngineOwner : owner;
+                _prefix = !string.IsNullOrWhiteSpace(found)
+                    ? System.IO.Path.GetDirectoryName(found)
+                    : _engineFiles + "/prefix";
+            }
+
+            if (!string.IsNullOrWhiteSpace(found) && found.Length > 5)
             {
                 _driveC = found;
-                _prefix = System.IO.Path.GetDirectoryName(found);
-                // 顺便探测 wine 可执行（OS3/OS4/不同引擎版本的 wine 布局可能不同）
-                var w = await RootShell.ExecAsync($"find {EngineFiles} -maxdepth 6 -type f -name wine -path '*aarch64-unix*' 2>/dev/null | head -1");
-                if (!string.IsNullOrWhiteSpace(w.Output)) _winePath = w.Output.Trim();
-                var eng = await RootShell.ExecAsync("dumpsys package com.xiaomi.winplay | grep -m1 versionName | tr -d ' '");
-                var sys = await RootShell.ExecAsync("getprop ro.mi.os.version.name; getprop ro.build.version.release");
-                LogStore.Add("[engine] 引擎版本: " + (eng.Output.Trim().Length > 0 ? eng.Output.Trim() : "unknown") + " | 系统: " + sys.Output.Replace("\n", " ").Trim());
-                LogStore.Add("[engine] wine路径: " + (_winePath ?? "探测失败(无root?)"));
-                return _driveC;
+                var wine = await RootShell.ExecAsync($"find '{EngineFiles}' -maxdepth 8 -type f -name wine -path '*aarch64-unix*' 2>/dev/null | head -1");
+                if (!string.IsNullOrWhiteSpace(wine.Output)) _winePath = wine.Output.Trim();
             }
-            return null;
+
+            if (_engineFiles == null)
+            {
+                if (_lastEngineProfileState != "missing")
+                {
+                    LogStore.Add("[engine] 未找到 " + EnginePackage + " 的可访问数据目录。");
+                    _lastEngineProfileState = "missing";
+                }
+                return null;
+            }
+
+            var profileState = EngineFiles + "|" + (_driveC ?? "uninitialized");
+            if (_lastEngineProfileState != profileState)
+            {
+                var engine = await RootShell.ExecAsync($"dumpsys package {EnginePackage} | grep -m1 versionName | tr -d ' '");
+                var system = await RootShell.ExecAsync("getprop ro.mi.os.version.name; getprop ro.build.version.release");
+                LogStore.Add("[engine] 自动匹配: " + Build.Manufacturer + " " + Build.Model + " (" + Build.Device + "), Android " + Build.VERSION.Release
+                    + " / SDK " + Build.VERSION.SdkInt + " | WinPlay " + (engine.Output.Trim().Length > 0 ? engine.Output.Trim() : "unknown"));
+                LogStore.Add("[engine] 已选布局: files=" + EngineFiles + " | drive_c=" + (_driveC ?? "未初始化")
+                    + " | owner=" + EngineOwner + " | wine=" + (_winePath ?? "未探测到")
+                    + " | 系统=" + system.Output.Replace("\n", " ").Trim());
+                _lastEngineProfileState = profileState;
+            }
+            return _driveC;
         }
 
         // 一键修复引擎启动：清残留 wine 会话（冷启动 NPE 元凶）并触发官方入口预热（Issue #2）
@@ -692,34 +854,72 @@ namespace WinPlayInstaller
             if (_pickedSharePath == null || !_pickedSharePath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) { Log("请先选择一个 .zip 文件。"); return; }
             var name = string.IsNullOrWhiteSpace(_name.Text) ? _pickedName : _name.Text.Trim();
             Log("→ 解压便携版 zip 到容器…");
-            if (!_haveRoot) { Log("✕ 需要 root。"); return; }
+            var outcome = await RunZipExtractCoreAsync(_pickedSharePath, name);
+            if (!outcome.Ok) { Log("✕ 解压失败：" + outcome.Error); return; }
+            _mainExe.Text = outcome.MainExe;
+            await RecordInstalledEntryAsync(name, _pickedSharePath, outcome);
+        }
 
-            var safe = Regex.Replace(name, @"[^a-zA-Z0-9_-]", "");
-            await RootShell.ExecScriptAsync(new[]
+        async Task<InstallOutcome> RunZipExtractCoreAsync(string zipPath, string name)
+        {
+            var result = new InstallOutcome { InstallerType = "zip" };
+            if (string.IsNullOrWhiteSpace(zipPath)) { result.Error = "缺少 zip 路径"; return result; }
+            if (!_haveRoot) { Log("✕ zip 解压需要 root。"); result.Error = "需要 root"; return result; }
+            if (_driveC == null)
             {
-                $"mkdir -p {(_driveC ?? PrefixDrive)}/wpinst",
-                $"cp '{_pickedSharePath}' {(_driveC ?? PrefixDrive)}/wpinst/app.zip",
-                $"chown -R {EngineUid}:{EngineUid} {(_driveC ?? PrefixDrive)}/wpinst"
-            });
+                _driveC = await ResolveDriveAsync();
+                if (_driveC == null)
+                {
+                    Log("✕ 引擎容器未初始化，无法解压到容器。");
+                    result.Error = "引擎容器未初始化";
+                    return result;
+                }
+            }
+
+            var safe = SafePackageFileName(name);
+            var wpinstDir = (_driveC ?? PrefixDrive).TrimEnd('/') + "/wpinst";
+            var copy = await RootShell.ExecAsync(
+                $"mkdir -p {ShQuote(wpinstDir)} && cp {ShQuote(zipPath)} {ShQuote(wpinstDir + "/app.zip")} && (chown -R {EngineOwner} {ShQuote(wpinstDir)} 2>/dev/null || true) && echo COPY_OK");
+            if (!copy.Output.Contains("COPY_OK"))
+            {
+                Log("✕ 拷贝 zip 失败：" + copy.Error);
+                result.Error = "拷贝 zip 失败";
+                return result;
+            }
             var rr = await RunWineAsync($"C:\\Program Files\\7-Zip\\7z.exe x C:\\wpinst\\app.zip -oC:\\apps\\{safe} -y");
             if (!rr.Output.Contains("__WINE_EXIT=0"))
             {
                 Log("✕ 7z 解压失败：" + TakeSafe(rr.Output, 300));
-                Log("提示：容器内无 7-Zip 时，先用本工具「③图形向导」安装 7-Zip（官网 x64 安装包），即可解锁便携解压。");
-                return;
+                Log("提示：容器内无 7-Zip 时，先用图形安装向导安装 7-Zip（官网 x64 安装包），即可解锁便携解压。");
+                await RootShell.ExecAsync($"rm -f {ShQuote(wpinstDir + "/app.zip")}");
+                result.Error = "7z 解压失败";
+                return result;
             }
-            var list = await RootShell.ExecAsync($"find '{(_driveC ?? PrefixDrive)}/apps/{safe}' -maxdepth 3 -iname '*.exe' ! -iname 'unins*' 2>/dev/null | sort");
-            var cand = ParseExeLines(list.Output).ToList();
-            if (cand.Count == 0) { Log("解压完成但未发现 exe，程序位于 C:\\apps\\" + safe); return; }
-            var dos = ToDosPath(cand[0]);
+            var appsDir = (_driveC ?? PrefixDrive).TrimEnd('/') + "/apps/" + safe;
+            var list = await RootShell.ExecAsync($"find {ShQuote(appsDir)} -maxdepth 3 -iname '*.exe' ! -iname 'unins*' 2>/dev/null | sort");
+            var cand = ParseExeLines(list.Output)
+                .Select(ContainerUnixToDos)
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .ToList();
+            await RootShell.ExecAsync($"rm -f {ShQuote(wpinstDir + "/app.zip")}");
+            if (cand.Count == 0)
+            {
+                Log("解压完成但未发现 exe，程序位于 C:\\apps\\" + safe);
+                result.Error = "未发现 exe";
+                return result;
+            }
+            var dos = cand[0];
             if (cand.Count > 1)
             {
-                var best = await PickMainBySizeAsync(cand.Select(ToDosPath).ToList());
+                var best = await PickMainBySizeAsync(cand);
                 if (best != null) dos = best;
             }
-            _mainExe.Text = dos;
             Log("✔ 解压完成，主程序：" + dos);
-            await RootShell.ExecAsync($"rm -f {(_driveC ?? PrefixDrive)}/wpinst/app.zip");
+            result.Ok = true;
+            result.MainExe = dos;
+            result.RawMainExe = dos;
+            result.InstallDir = "C:\\apps\\" + safe;
+            return result;
         }
 
         Task<RootShell.Result> RunWineAsync(string wineArgs)
@@ -732,14 +932,14 @@ export WINEPREFIX={_prefix ?? EngineFiles + "/prefix"}
 export PATH=$B/bin:$PATH
 export LD_LIBRARY_PATH=$B/lib/wine/aarch64-unix:$B/lib:/product/app/WinPlay/lib/arm64
 export WINEDLLPATH=$B/lib/wine/aarch64-windows:$B/lib/wine/i386-windows:$B/lib/wine
-export TMPDIR=/data/user/0/com.xiaomi.winplay/cache
+export TMPDIR={EngineFiles}/cache
 export WINPLAY_CONFIG_PATH={EngineFiles}/cloud/winplay.conf
 export LANG=zh_CN.UTF-8
 export WINEDEBUG=-all
-chown -R 7100:7100 {EngineFiles}/prefix 2>/dev/null
+chown -R {EngineOwner} {EngineFiles}/prefix 2>/dev/null
 $WINE {wineArgs}
 RC=$?
-chown -R 7100:7100 {EngineFiles}/prefix 2>/dev/null
+chown -R {EngineOwner} {EngineFiles}/prefix 2>/dev/null
 echo __WINE_EXIT=$RC
 ";
             return RootShell.ExecScriptAsync(new[]
@@ -952,14 +1152,14 @@ export WINEPREFIX={_prefix ?? EngineFiles + "/prefix"}
 export PATH=$B/bin:$PATH
 export LD_LIBRARY_PATH=$B/lib/wine/aarch64-unix:$B/lib:/product/app/WinPlay/lib/arm64
 export WINEDLLPATH=$B/lib/wine/aarch64-windows:$B/lib/wine/i386-windows:$B/lib/wine
-export TMPDIR=/data/user/0/com.xiaomi.winplay/cache
+export TMPDIR={EngineFiles}/cache
 export WINPLAY_CONFIG_PATH={EngineFiles}/cloud/winplay.conf
 export LANG={lang}
 export WINEDEBUG=-all
-chown -R 7100:7100 {EngineFiles}/prefix 2>/dev/null
+chown -R {EngineOwner} {EngineFiles}/prefix 2>/dev/null
 $WINE {wineArgs}
 RC=$?
-chown -R 7100:7100 {EngineFiles}/prefix 2>/dev/null
+chown -R {EngineOwner} {EngineFiles}/prefix 2>/dev/null
 echo __WINE_EXIT=$RC
 ";
             if (AppCatalog.Debug) Log("[launch] wp_run.sh:\n" + script);
@@ -1064,12 +1264,13 @@ echo __WINE_EXIT=$RC
             }
         }
 
-        void LaunchWizard()
+        void LaunchWizard(string installerPath = null, string name = null)
         {
-            if (_pickedSharePath == null) return;
-            var dos = ToDosPath(_pickedSharePath);
+            var path = installerPath ?? _pickedSharePath;
+            if (path == null) return;
+            var dos = ToDosPath(path);
             Log("→ 在 PC 引擎中启动安装向导：" + dos);
-            Launch(dos, "安装向导 - " + (_name.Text?.Trim() ?? "WinPlay"));
+            Launch(dos, "安装向导 - " + (name ?? _name.Text?.Trim() ?? "WinPlay"));
         }
 
         string GetMainPath()
@@ -1087,7 +1288,7 @@ echo __WINE_EXIT=$RC
             var mapped = ApplyMountsToUnix(dosPath);
             if (mapped != null) return mapped;
 
-            if (dosPath.StartsWith("C:\\")) return PrefixDrive + "/" + dosPath.Substring(3).Replace('\\', '/');
+            if (dosPath.StartsWith("C:\\")) return (_driveC ?? PrefixDrive) + "/" + dosPath.Substring(3).Replace('\\', '/');
             if (dosPath.StartsWith("D:\\")) return "/sdcard/" + dosPath.Substring(3).Replace('\\', '/');
             return dosPath;
         }
@@ -1238,25 +1439,35 @@ echo __WINE_EXIT=$RC
 
         // ==================== 程序清单 / 最近使用 / 目录映射 界面 ====================
 
-        /// <summary>构建「清单」页：文件路径提示、重新加载、强制脚本开关与列表容器。</summary>
+        /// <summary>构建「应用」页：应用管理工具条、路径提示、强制脚本开关与列表容器。</summary>
         /// <param name="host">要挂载内容的父容器。</param>
         void BuildAppsPage(LinearLayout host)
         {
-            var title = new TextView(this) { Text = "── 程序清单（apps.json）──", TextSize = 14f };
+            var title = new TextView(this) { Text = "── 应用管理（Wine 包管理器）──", TextSize = 14f };
             title.SetTextColor(Color.Rgb(30, 80, 160));
             host.AddView(title);
 
-            _catalogPathHint = new TextView(this) { Text = "清单文件：" + AppCatalog.CatalogPath, TextSize = 11f };
+            _catalogPathHint = new TextView(this) { Text = "包数据库：" + AppCatalog.CatalogPath, TextSize = 11f };
             _catalogPathHint.SetTextColor(Color.Gray);
             host.AddView(_catalogPathHint);
 
+            var installRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+            var install = new Button(this) { Text = "＋ 安装安装包（exe/msi/zip）" };
+            install.Click += (s, e) => PickPackageInstaller();
+            installRow.AddView(install, new LinearLayout.LayoutParams(0, -2, 1f));
+
+            var scan = new Button(this) { Text = "🔍 扫描容器应用" };
+            scan.Click += (s, e) => { _ = ScanContainerAppsAsync(); };
+            installRow.AddView(scan, new LinearLayout.LayoutParams(0, -2, 1f));
+            host.AddView(installRow);
+
             var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-            var reload = new Button(this) { Text = "重新加载清单" };
+            var reload = new Button(this) { Text = "重新加载" };
             reload.Click += async (s, e) => await RefreshCatalogAsync();
             row.AddView(reload, new LinearLayout.LayoutParams(0, -2, 1f));
 
-            var copy = new Button(this) { Text = "复制清单路径" };
-            copy.Click += (s, e) => CopyToClipboard("清单路径", AppCatalog.CatalogPath);
+            var copy = new Button(this) { Text = "复制数据库路径" };
+            copy.Click += (s, e) => CopyToClipboard("包数据库路径", AppCatalog.CatalogPath);
             row.AddView(copy, new LinearLayout.LayoutParams(0, -2, 1f));
             host.AddView(row);
 
@@ -1265,7 +1476,7 @@ echo __WINE_EXIT=$RC
 
             var tip = new TextView(this)
             {
-                Text = "若引擎不认工作目录，勾选上一项；日文游戏在 apps.json 里写 \"lang\": \"ja_JP.UTF-8\"。",
+                Text = "安装后自动记录安装包与目录；重装复用原安装包，删除只清理容器 C: 盘目录（D: 盘文件不动）。旧 apps.json 仍兼容。",
                 TextSize = 12f
             };
             tip.SetTextColor(Color.Rgb(140, 90, 0));
@@ -1365,7 +1576,7 @@ echo __WINE_EXIT=$RC
                 if (_debugChk != null) _debugChk.Checked = AppCatalog.Debug;
                 RebuildMountRows();
                 RebuildCatalogRows();
-                if (_catalogPathHint != null) _catalogPathHint.Text = "清单文件：" + AppCatalog.CatalogPath;
+                if (_catalogPathHint != null) _catalogPathHint.Text = "包数据库：" + AppCatalog.CatalogPath;
             }
             catch (Exception ex)
             {
@@ -1389,7 +1600,453 @@ echo __WINE_EXIT=$RC
             }
         }
 
-        /// <summary>重建清单列表；为空时显示提示文字。</summary>
+        // ==================== 包管理器（安装 / 重装 / 删除 / 扫描） ====================
+
+        void PickPackageInstaller()
+        {
+            try
+            {
+                var intent = new Intent(Intent.ActionOpenDocument);
+                intent.AddCategory(Intent.CategoryOpenable);
+                intent.SetType("*/*");
+                StartActivityForResult(intent, PackageInstallPickRequest);
+            }
+            catch (Exception ex) { Log("打开文件选择器失败：" + ex.Message); }
+        }
+
+        void PickReinstallInstaller(AppEntry entry)
+        {
+            _pendingReinstallEntry = entry;
+            try
+            {
+                var intent = new Intent(Intent.ActionOpenDocument);
+                intent.AddCategory(Intent.CategoryOpenable);
+                intent.SetType("*/*");
+                StartActivityForResult(intent, PackageInstallerPickRequest);
+            }
+            catch (Exception ex) { Log("打开文件选择器失败：" + ex.Message); }
+        }
+
+        async Task HandlePackageInstallPickAsync(Android.Net.Uri uri, string dn)
+        {
+            var path = DocumentUriToPath(uri);
+            if (string.IsNullOrWhiteSpace(path))
+                path = await Task.Run(() => CopyUriToDownload(uri, dn));
+            if (string.IsNullOrWhiteSpace(path)) { Log("✕ 无法读取所选安装包。"); return; }
+            await InstallPackageFromPathAsync(path, dn);
+        }
+
+        async Task HandleReinstallInstallerPickAsync(Android.Net.Uri uri, string dn)
+        {
+            var pending = _pendingReinstallEntry;
+            _pendingReinstallEntry = null;
+            if (pending == null) return;
+
+            var path = DocumentUriToPath(uri);
+            if (string.IsNullOrWhiteSpace(path))
+                path = await Task.Run(() => CopyUriToDownload(uri, dn));
+            if (string.IsNullOrWhiteSpace(path)) { Log("✕ 无法读取所选安装包。"); return; }
+
+            var ext = IoPath.GetExtension(path).ToLowerInvariant();
+            if (ext != ".exe" && ext != ".msi" && ext != ".zip")
+            {
+                Log("✕ 不支持的安装包类型：" + path);
+                return;
+            }
+
+            var entry = FindCatalogEntry(pending);
+            if (entry == null) { Log("✕ 应用记录已不存在，无法重新安装。"); return; }
+            entry.Installer = path;
+            entry.InstallerType = null;
+            await SaveCatalogAsync();
+            await ReinstallPackageAsync(entry);
+        }
+
+        string CopyUriToDownload(Android.Net.Uri uri, string dn)
+        {
+            try
+            {
+                var values = new ContentValues();
+                values.Put(MediaStore.Downloads.InterfaceConsts.DisplayName, dn);
+                values.Put(MediaStore.Downloads.InterfaceConsts.MimeType,
+                    dn.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ? "application/zip" : "application/octet-stream");
+                values.Put(MediaStore.Downloads.InterfaceConsts.RelativePath, "Download/");
+                var fileUri = ContentResolver.Insert(MediaStore.Downloads.ExternalContentUri, values);
+                if (fileUri == null) return null;
+                using (var src = ContentResolver.OpenInputStream(uri))
+                using (var dst = ContentResolver.OpenOutputStream(fileUri))
+                    src.CopyTo(dst);
+                return "/sdcard/Download/" + dn;
+            }
+            catch (Exception ex) { LogStore.Add("[file] 复制到 Download 失败：" + ex.Message); return null; }
+        }
+
+        async Task<bool> FileExistsAsync(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return false;
+            if (_haveRoot)
+            {
+                var r = await RootShell.ExecAsync($"test -f {ShQuote(path)} && echo YES || echo NO");
+                return r.Output.Contains("YES");
+            }
+            return await Task.Run(() => FileAccess.Exists(path));
+        }
+
+        async Task InstallPackageFromPathAsync(string path, string displayName)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return;
+            var ext = IoPath.GetExtension(path).ToLowerInvariant();
+            if (ext != ".exe" && ext != ".msi" && ext != ".zip")
+            {
+                Log("✕ 不支持的安装包类型（仅支持 exe / msi / zip）：" + path);
+                return;
+            }
+            if (!await FileExistsAsync(path)) { Log("✕ 安装包不存在：" + path); return; }
+
+            var name = Regex.Replace(AppEntry.LastSegment(displayName ?? path), @"\.(exe|msi|zip)$", "", RegexOptions.IgnoreCase);
+            if (string.IsNullOrWhiteSpace(name)) name = "app";
+            _pickedSharePath = path;
+            _pickedName = name;
+            _name.Text = name;
+
+            Log("→ 安装应用：" + name + "（" + path + "）");
+            InstallOutcome outcome;
+            if (ext == ".zip") outcome = await RunZipExtractCoreAsync(path, name);
+            else outcome = await RunAutoInstallCoreAsync(path, name, "", createShortcut: true);
+
+            if (!outcome.Ok)
+            {
+                if (outcome.WizardLaunched)
+                    Log("→ 已打开图形安装向导，完成后点「扫描容器应用」即可登记到应用管理。");
+                else
+                    Log("✕ 安装失败：" + outcome.Error);
+                return;
+            }
+
+            _mainExe.Text = outcome.MainExe;
+            await RecordInstalledEntryAsync(name, path, outcome);
+        }
+
+        async Task ReinstallPackageAsync(AppEntry target)
+        {
+            var entry = FindCatalogEntry(target);
+            if (entry == null) return;
+
+            if (string.IsNullOrWhiteSpace(entry.Installer))
+            {
+                Log("该应用未记录安装包，请选择原安装包后再重新安装。");
+                PickReinstallInstaller(entry);
+                return;
+            }
+            if (!await FileExistsAsync(entry.Installer))
+            {
+                Log("✕ 原安装包不存在：" + entry.Installer + "，请重新选择安装包。");
+                PickReinstallInstaller(entry);
+                return;
+            }
+
+            Log("→ 重新安装：" + entry.DisplayName + "（" + entry.Installer + "）");
+            var ext = IoPath.GetExtension(entry.Installer).ToLowerInvariant();
+            InstallOutcome outcome;
+            if (ext == ".zip") outcome = await RunZipExtractCoreAsync(entry.Installer, entry.DisplayName);
+            else outcome = await RunAutoInstallCoreAsync(entry.Installer, entry.DisplayName, "", createShortcut: false, existing: entry);
+
+            if (!outcome.Ok)
+            {
+                if (outcome.WizardLaunched)
+                    Log("→ 已打开图形安装向导，完成后点「扫描容器应用」刷新列表。");
+                else
+                    Log("✕ 重新安装失败：" + outcome.Error);
+                return;
+            }
+
+            var oldExe = entry.Exe;
+            entry.Exe = outcome.MainExe;
+            if (!string.IsNullOrWhiteSpace(outcome.InstallDir)) entry.InstallDir = outcome.InstallDir;
+            entry.InstallerType = outcome.InstallerType;
+            var now = DateTime.Now.ToString("O");
+            entry.UpdatedAt = now;
+            if (string.IsNullOrWhiteSpace(entry.InstalledAt)) entry.InstalledAt = now;
+
+            if (!string.Equals(AppEntry.Normalize(oldExe), AppEntry.Normalize(entry.Exe), StringComparison.Ordinal))
+                await RecentStore.RemoveAsync(oldExe);
+
+            await SaveCatalogAsync();
+            await RefreshCatalogAsync();
+            Log("✔ 重新安装完成：" + entry.DisplayName + " → " + entry.Exe);
+        }
+
+        async Task RecordInstalledEntryAsync(string name, string installerPath, InstallOutcome outcome)
+        {
+            if (outcome == null || !outcome.Ok || string.IsNullOrWhiteSpace(outcome.MainExe)) return;
+            var now = DateTime.Now.ToString("O");
+            var existing = _catalog.FirstOrDefault(a => a != null
+                && (AppEntry.Normalize(a.Exe) == AppEntry.Normalize(outcome.MainExe)
+                    || (!string.IsNullOrWhiteSpace(installerPath) && !string.IsNullOrWhiteSpace(a.Installer)
+                        && AppEntry.Normalize(a.Installer) == AppEntry.Normalize(installerPath))));
+            if (existing == null)
+            {
+                existing = new AppEntry
+                {
+                    Name = name,
+                    Exe = outcome.MainExe,
+                    Installer = installerPath,
+                    InstallerType = outcome.InstallerType,
+                    InstallDir = outcome.InstallDir,
+                    InstalledAt = now,
+                    UpdatedAt = now
+                };
+                _catalog.Add(existing);
+            }
+            else
+            {
+                if (string.IsNullOrWhiteSpace(existing.Name)) existing.Name = name;
+                existing.Exe = outcome.MainExe;
+                existing.Installer = installerPath;
+                existing.InstallerType = outcome.InstallerType;
+                if (!string.IsNullOrWhiteSpace(outcome.InstallDir)) existing.InstallDir = outcome.InstallDir;
+                if (string.IsNullOrWhiteSpace(existing.InstalledAt)) existing.InstalledAt = now;
+                existing.UpdatedAt = now;
+            }
+
+            await SaveCatalogAsync();
+            await RefreshCatalogAsync();
+            Log("✔ 已登记到应用管理：" + existing.DisplayName);
+        }
+
+        async Task<bool> SaveCatalogAsync()
+        {
+            var ok = await AppCatalog.SaveAsync(_catalog);
+            if (!ok) Log("✕ 保存清单失败：" + AppCatalog.CatalogPath);
+            return ok;
+        }
+
+        AppEntry FindCatalogEntry(AppEntry target)
+        {
+            if (target == null) return null;
+            var key = AppEntry.Normalize(target.Exe);
+            return _catalog.FirstOrDefault(a => a != null && AppEntry.Normalize(a.Exe) == key);
+        }
+
+        async Task PromptDeletePackageAsync(AppEntry target)
+        {
+            var entry = FindCatalogEntry(target);
+            if (entry == null) return;
+
+            var dirWin = entry.ResolvedInstallDir;
+            var safeDir = IsSafeContainerDeleteDir(dirWin);
+            var willDeleteFiles = safeDir && _haveRoot;
+            string uninstallerDos = null;
+            if (safeDir && _haveRoot)
+                uninstallerDos = await FindUninstallerAsync(DosToUnix(dirWin));
+
+            var msg = new System.Text.StringBuilder();
+            msg.AppendLine("应用：" + entry.DisplayName);
+            msg.AppendLine("主程序：" + entry.Exe);
+            if (willDeleteFiles)
+                msg.AppendLine("将删除容器目录：" + dirWin);
+            else if (!safeDir)
+                msg.AppendLine("该路径不在容器 C: 盘内，仅移除管理记录，不删除原文件。");
+            else
+                msg.AppendLine("当前没有 root，无法删除容器文件，仅移除管理记录。");
+            if (!string.IsNullOrWhiteSpace(uninstallerDos))
+                msg.AppendLine("检测到卸载程序：" + uninstallerDos);
+
+            var builder = new AlertDialog.Builder(this)
+                .SetTitle("删除应用")
+                .SetMessage(msg.ToString())
+                .SetPositiveButton(willDeleteFiles ? "删除目录并移除" : "移除管理记录", (s, e) => { _ = DeletePackageAsync(entry); })
+                .SetNegativeButton("取消", (s, e) => { });
+            if (!string.IsNullOrWhiteSpace(uninstallerDos))
+                builder.SetNeutralButton("运行卸载器", (s, e) =>
+                {
+                    _ = LaunchEntryAsync(new AppEntry { Name = "卸载 " + entry.DisplayName, Exe = uninstallerDos });
+                });
+            builder.Show();
+        }
+
+        async Task DeletePackageAsync(AppEntry target)
+        {
+            var entry = FindCatalogEntry(target);
+            if (entry == null) return;
+
+            Log("→ 删除应用：" + entry.DisplayName);
+            var dirWin = entry.ResolvedInstallDir;
+            var deletedFiles = false;
+            if (_haveRoot && IsSafeContainerDeleteDir(dirWin))
+            {
+                var drive = (await ResolveDriveAsync()) ?? PrefixDrive;
+                var unixDir = DosToUnix(dirWin).TrimEnd('/');
+                var drivePrefix = drive.TrimEnd('/');
+                if (!unixDir.StartsWith(drivePrefix + "/", StringComparison.Ordinal) || unixDir == drivePrefix)
+                {
+                    Log("✕ 拒绝删除：目录不在容器内：" + dirWin);
+                    return;
+                }
+
+                var rm = await RootShell.ExecAsync($"rm -rf {ShQuote(unixDir)} && echo RM_OK");
+                if (!rm.Output.Contains("RM_OK"))
+                {
+                    Log("✕ 删除容器目录失败：" + TakeSafe(rm.Error, 200) + "；保留管理记录。");
+                    return;
+                }
+                deletedFiles = true;
+                Log("✔ 已删除容器目录：" + dirWin);
+
+                // 主程序可能通过 C:\apps\<name> 符号链接启动：顺手清理失效链接，避免残留
+                var exeDirWin = AppEntry.ExeDirOf(entry.Exe);
+                if (!string.IsNullOrWhiteSpace(exeDirWin)
+                    && exeDirWin.StartsWith("C:\\apps\\", StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(AppEntry.Normalize(exeDirWin), AppEntry.Normalize(dirWin), StringComparison.Ordinal))
+                {
+                    var linkUnix = DosToUnix(exeDirWin);
+                    await RootShell.ExecAsync($"if [ -L {ShQuote(linkUnix)} ]; then rm -f {ShQuote(linkUnix)}; fi");
+                }
+            }
+            else if (!IsSafeContainerDeleteDir(dirWin))
+            {
+                Log("提示：目录不在容器 C: 盘内，仅移除管理记录，不删除原文件。");
+            }
+            else
+            {
+                Log("提示：没有 root，仅移除管理记录，未删除容器文件。");
+            }
+
+            var key = AppEntry.Normalize(entry.Exe);
+            var dirKey = AppEntry.Normalize(dirWin).TrimEnd('/');
+            var removed = new List<AppEntry>();
+            foreach (var item in _catalog)
+            {
+                if (item == null) continue;
+                var itemKey = AppEntry.Normalize(item.Exe);
+                if (itemKey == key
+                    || (deletedFiles && (itemKey == dirKey || itemKey.StartsWith(dirKey + "/", StringComparison.Ordinal))))
+                    removed.Add(item);
+            }
+            if (!removed.Contains(entry)) removed.Add(entry);
+            foreach (var item in removed) _catalog.Remove(item);
+
+            await SaveCatalogAsync();
+            foreach (var item in removed) await RecentStore.RemoveAsync(item.Exe);
+            await RefreshCatalogAsync();
+            await RefreshRecentAsync();
+            Log("✔ 已移除应用：" + entry.DisplayName + (removed.Count > 1 ? "（共移除 " + removed.Count + " 条记录）" : ""));
+        }
+
+        async Task<string> FindUninstallerAsync(string unixDir)
+        {
+            if (string.IsNullOrWhiteSpace(unixDir)) return null;
+            var cmd = "find " + ShQuote(unixDir) + " -maxdepth 2 -type f \\( -iname 'unins*.exe' -o -iname 'uninstall*.exe' -o -iname 'uninst*.exe' \\) 2>/dev/null | head -1";
+            var r = await RootShell.ExecAsync(cmd);
+            var found = r.Output.Trim();
+            if (string.IsNullOrWhiteSpace(found)) return null;
+            var first = found.Split('\n')[0].Trim();
+            return string.IsNullOrWhiteSpace(first) ? null : ContainerUnixToDos(first);
+        }
+
+        async Task ScanContainerAppsAsync()
+        {
+            if (!_haveRoot) { Log("✕ 扫描容器应用需要 root。"); return; }
+            var drive = await ResolveDriveAsync();
+            if (drive == null) { Log("✕ 引擎容器未初始化，请先打开任意 PC 应用完成初始化后重试。"); return; }
+            Log("→ 扫描容器内已安装的 exe…");
+
+            var cmd = "cd " + ShQuote(drive) + " && find . -maxdepth 6 -type f -iname '*.exe' " +
+                      "! -path './windows/*' ! -path './windows.old/*' ! -path './ProgramData/*' " +
+                      "! -path './unix/*' ! -path './wpinst/*' " +
+                      "! -path './users/*/AppData/Local/Temp/*' ! -path './users/*/Temp/*' " +
+                      "! -iname 'unins*.exe' ! -iname 'uninstall*.exe' ! -iname 'uninst.exe' " +
+                      "! -iname 'setup*.exe' ! -iname 'crash*.exe' ! -iname 'report*.exe' " +
+                      "! -iname 'update*.exe' ! -iname 'updater*.exe' " +
+                      "-exec stat -c '%s %n' {} \\; 2>/dev/null | head -200";
+            var r = await RootShell.ExecAsync(cmd);
+
+            var byDir = new Dictionary<string, KeyValuePair<long, string>>();
+            foreach (var raw in ParseExeLines(r.Output))
+            {
+                var sp = raw.IndexOf(' ');
+                if (sp <= 0) continue;
+                if (!long.TryParse(raw.Substring(0, sp), out var size)) continue;
+                var rel = raw.Substring(sp + 1).Trim();
+                if (!rel.StartsWith("./", StringComparison.Ordinal)) continue;
+                var unix = drive.TrimEnd('/') + "/" + rel.Substring(2);
+                var dir = AppEntry.ExeDirOf(unix);
+                if (string.IsNullOrWhiteSpace(dir)) continue;
+                if (!byDir.TryGetValue(dir, out var prev) || size > prev.Key)
+                    byDir[dir] = new KeyValuePair<long, string>(size, unix);
+            }
+
+            int added = 0, updated = 0;
+            var now = DateTime.Now.ToString("O");
+            foreach (var kv in byDir)
+            {
+                var unixExe = kv.Value.Value;
+                var dosExe = ContainerUnixToDos(unixExe);
+                if (string.IsNullOrWhiteSpace(dosExe)) continue;
+                var dirUnix = AppEntry.ExeDirOf(unixExe);
+                var dosDir = ContainerUnixToDos(dirUnix);
+                var existing = _catalog.FirstOrDefault(a => a != null
+                    && (AppEntry.Normalize(a.Exe) == AppEntry.Normalize(dosExe)
+                        || (!string.IsNullOrWhiteSpace(a.InstallDir) && AppEntry.Normalize(a.InstallDir) == AppEntry.Normalize(dosDir))));
+                if (existing != null)
+                {
+                    if (string.IsNullOrWhiteSpace(existing.InstallDir) && !string.IsNullOrWhiteSpace(dosDir))
+                    {
+                        existing.InstallDir = dosDir;
+                        updated++;
+                    }
+                    continue;
+                }
+
+                var dirName = AppEntry.LastSegment(dirUnix);
+                if (IsGenericAppDir(dirName))
+                    dirName = AppEntry.StripExtension(AppEntry.LastSegment(unixExe));
+                if (string.IsNullOrWhiteSpace(dirName))
+                    dirName = AppEntry.StripExtension(AppEntry.LastSegment(unixExe));
+
+                _catalog.Add(new AppEntry
+                {
+                    Name = dirName,
+                    Exe = dosExe,
+                    InstallDir = dosDir,
+                    InstallerType = "scan",
+                    UpdatedAt = now
+                });
+                added++;
+            }
+
+            if (added > 0 || updated > 0)
+            {
+                await SaveCatalogAsync();
+                await RefreshCatalogAsync();
+            }
+            Log($"✔ 扫描完成：新增 {added} 个，补充目录信息 {updated} 个（共发现 {byDir.Count} 个程序目录）。");
+        }
+
+        static bool IsSafeContainerDeleteDir(string dosDir)
+        {
+            if (string.IsNullOrWhiteSpace(dosDir)) return false;
+            var p = dosDir.Trim().Replace('/', '\\').TrimEnd('\\');
+            if (!p.StartsWith("C:\\", StringComparison.OrdinalIgnoreCase)) return false;
+            var rel = p.Substring(3);
+            if (rel.Length == 0 || rel.Contains("..")) return false;
+            var parts = rel.Split(new[] { '\\' }, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 2) return false;
+            var first = parts[0].ToLowerInvariant();
+            if (first == "windows" || first == "windows.old" || first == "users" || first == "programdata"
+                || first == "unix" || first == "wpinst")
+                return false;
+            return true;
+        }
+
+        static bool IsGenericAppDir(string name)
+        {
+            var n = (name ?? "").Trim().ToLowerInvariant();
+            return n.Length == 0 || n == "program files" || n == "program files (x86)" || n == "programs"
+                || n == "bin" || n == "app" || n == "apps" || n == "local" || n == "users" || n == "drive_c";
+        }
+
+        /// <summary>重建应用列表；为空时显示提示文字。</summary>
         void RebuildCatalogRows()
         {
             if (_listCatalog == null) return;
@@ -1397,33 +2054,56 @@ echo __WINE_EXIT=$RC
 
             if (_catalog.Count == 0)
             {
-                _listCatalog.AddView(MakeTip("清单为空或未找到 apps.json，点上方「重新加载清单」重试。"));
+                _listCatalog.AddView(MakeTip("暂无已管理应用，点上方「＋ 安装安装包」或「扫描容器应用」。"));
                 return;
             }
 
             foreach (var entry in _catalog) _listCatalog.AddView(BuildCatalogRow(entry));
         }
 
-        /// <summary>构建一条清单行：启动、创建快捷方式、查看/临时修改参数。</summary>
+        /// <summary>构建一条应用行：运行、创建快捷方式、查看参数、重新安装与删除。</summary>
         /// <param name="entry">清单项。</param>
         /// <returns>可直接加入列表的行容器。</returns>
         LinearLayout BuildCatalogRow(AppEntry entry)
         {
-            var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+            var block = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            block.SetPadding(0, Dp(4), 0, Dp(8));
 
+            var top = new LinearLayout(this) { Orientation = Orientation.Horizontal };
             var open = new Button(this) { Text = "▶ " + entry.DisplayName };
             open.Click += async (s, e) => await LaunchEntryAsync(entry);
-            row.AddView(open, new LinearLayout.LayoutParams(0, -2, 1f));
+            top.AddView(open, new LinearLayout.LayoutParams(0, -2, 1f));
 
             var sc = new Button(this) { Text = "快捷" };
             sc.Click += async (s, e) => await CreateShortcutForEntryAsync(entry);
-            row.AddView(sc);
+            top.AddView(sc);
 
             var edit = new Button(this) { Text = "参数" };
             edit.Click += (s, e) => ShowEntryDialog(entry);
-            row.AddView(edit);
+            top.AddView(edit);
+            block.AddView(top);
 
-            return row;
+            var installerInfo = string.IsNullOrWhiteSpace(entry.Installer)
+                ? (string.Equals(entry.InstallerType, "scan", StringComparison.OrdinalIgnoreCase)
+                    ? "来源：容器扫描（未记录安装包）"
+                    : "安装包：未记录")
+                : "安装包：" + entry.Installer;
+            var info = new TextView(this) { Text = entry.Exe + "\n" + installerInfo, TextSize = 11f };
+            info.SetTextColor(Color.Gray);
+            block.AddView(info);
+
+            var actions = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+            var reinstall = new Button(this) { Text = "↻ 重新安装" };
+            var target = entry;
+            reinstall.Click += (s, e) => { _ = ReinstallPackageAsync(target); };
+            actions.AddView(reinstall, new LinearLayout.LayoutParams(0, -2, 1f));
+
+            var del = new Button(this) { Text = "🗑 删除" };
+            del.Click += (s, e) => { _ = PromptDeletePackageAsync(target); };
+            actions.AddView(del, new LinearLayout.LayoutParams(0, -2, 1f));
+            block.AddView(actions);
+
+            return block;
         }
 
         /// <summary>重建最近使用列表；为空时显示提示文字。</summary>

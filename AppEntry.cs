@@ -69,12 +69,42 @@ namespace WinPlayInstaller
         [JsonPropertyName("icon")]
         public string Icon { get; set; }
 
+        /// <summary>原始安装包路径（Android 路径），由包管理器安装时自动记录，用于「重新安装」。</summary>
+        [JsonPropertyName("installer")]
+        public string Installer { get; set; }
+
+        /// <summary>安装器类型：nsis / msi / inno / zip / other / scan。</summary>
+        [JsonPropertyName("installerType")]
+        public string InstallerType { get; set; }
+
+        /// <summary>安装目录（Windows 路径）。删除应用时只允许清理容器 C: 盘内该目录。</summary>
+        [JsonPropertyName("installDir")]
+        public string InstallDir { get; set; }
+
+        /// <summary>首次安装时间（ISO8601 往返格式）。</summary>
+        [JsonPropertyName("installedAt")]
+        public string InstalledAt { get; set; }
+
+        /// <summary>最近一次安装/重装时间（ISO8601 往返格式）。</summary>
+        [JsonPropertyName("updatedAt")]
+        public string UpdatedAt { get; set; }
+
         /// <summary>实际生效的工作目录：WorkDir 非空取它，否则取 Exe 的父目录。</summary>
         public string ResolvedWorkDir
         {
             get
             {
                 if (!string.IsNullOrWhiteSpace(WorkDir)) return WorkDir.Trim().TrimEnd('/', '\\');
+                return ExeDirOf(Exe);
+            }
+        }
+
+        /// <summary>实际生效的安装目录：InstallDir 非空取它，否则取 Exe 的父目录。</summary>
+        public string ResolvedInstallDir
+        {
+            get
+            {
+                if (!string.IsNullOrWhiteSpace(InstallDir)) return InstallDir.Trim().TrimEnd('/', '\\');
                 return ExeDirOf(Exe);
             }
         }
@@ -367,6 +397,7 @@ namespace WinPlayInstaller
 // 图标四级回退：icon 字段 → exe 同目录 icon.png/logo.png/cover.png/*.ico → 同目录 exe 自动提取 → 渐变图+名字首字。
 // 语言优先级：项 lang → defaultLang → zh_CN.UTF-8。玩日文游戏填 ja_JP.UTF-8。
 // 盘符映射从 E: 开始，c: 与 d: 被引擎占用，请勿改写。
+// 应用页安装/重装时会自动写入 installer / installerType / installDir / installedAt / updatedAt。
 ";
         }
 
