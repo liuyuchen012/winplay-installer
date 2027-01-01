@@ -3,7 +3,7 @@
 在小米澎湃 OS「PC 引擎 / WinPlay」上安装任意 Windows 软件的 Android 应用。
 支持 exe / msi / zip 三种安装包：自动静默安装、引擎图形安装向导、便携版解压，并一键创建桌面快捷方式（含 Steam 快捷方式）。
 
-用 .NET 10 (net10.0-android / MAUI 非 UI 部分) 编写，APK 约 20 MB。界面采用半透明玻璃材质风格。
+用 .NET 10 (net10.0-android / MAUI 非 UI 部分) 编写，APK 约 20 MB。界面采用 [LiquidGlassUI](https://github.com/Wei-Zhang09/LiquidGlassUI) 同源设计 Token 的液态玻璃材质，并按 [ui-motion](https://github.com/linyi-ui/ui-motion-skill) 规范实现按压回弹、水滴标签、页面转场与列表错峰浮现。
 
 ![ic](assets/icon_preview.png)
 
@@ -167,4 +167,6 @@ adb install -r bin/Release/net10.0-android/com.winplay.installer-Signed.apk
 ## 致谢
 
 - FEX-Emu / Wine 转译层本身
+- [LiquidGlassUI](https://github.com/Wei-Zhang09/LiquidGlassUI)（MIT）— 液态玻璃设计 Token 与组件语义，本项目在 .NET Android 中按同源参数移植实现
+- [ui-motion](https://github.com/linyi-ui/ui-motion-skill)（MIT）— 交互动效规范（水滴导航、毛玻璃底栏、依次浮现、按压回弹等）
 - 社区逆向资料与测试设备支持

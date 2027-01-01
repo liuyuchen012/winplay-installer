@@ -106,117 +106,43 @@ namespace WinPlayInstaller
 
         // ---- Root 门禁 ----
         FrameLayout _rootGate;
+        Android.Views.View _rootGateCard;
         TextView _rootGateTitle;
         TextView _rootGateMessage;
         Button _rootRetryBtn;
         Button _rootExitBtn;
         bool _rootChecking;
 
-        // ---- 玻璃材质配色 ----
-        static readonly Color GlassBgTop = Color.Rgb(9, 14, 34);
-        static readonly Color GlassBgMid = Color.Rgb(45, 29, 92);
-        static readonly Color GlassBgBottom = Color.Rgb(8, 58, 82);
-        static readonly Color GlassText = Color.Rgb(240, 246, 255);
-        static readonly Color GlassMuted = Color.Rgb(188, 204, 230);
-        static readonly Color GlassAccent = Color.Rgb(125, 211, 252);
-        static readonly Color GlassEdge = Color.Argb(88, 255, 255, 255);
-        static readonly Color GlassFill = Color.Argb(38, 255, 255, 255);
-        static readonly Color GlassInputFill = Color.Argb(96, 6, 12, 30);
-        static readonly Color GlassWarnText = Color.Rgb(253, 224, 71);
-        static readonly Color GlassLogText = Color.Rgb(134, 239, 172);
+        // ---- LiquidGlassUI design tokens ----
+        static readonly Color GlassBgTop = LiquidGlassTokens.BackdropTop;
+        static readonly Color GlassBgMid = LiquidGlassTokens.BackdropMid;
+        static readonly Color GlassBgBottom = LiquidGlassTokens.BackdropBottom;
+        static readonly Color GlassText = LiquidGlassTokens.TextPrimary;
+        static readonly Color GlassMuted = LiquidGlassTokens.TextSecondary;
+        static readonly Color GlassAccent = LiquidGlassTokens.Accent;
+        static readonly Color GlassWarnText = LiquidGlassTokens.Warning;
+        static readonly Color GlassLogText = LiquidGlassTokens.LogText;
+
+        // ---- BottomBar flowing indicator ----
+        FrameLayout _navHost;
+        LinearLayout _navRow;
+        Android.Views.View _tabIndicator;
+        Android.Views.View[] _tabPages;
+        int _currentTab = -1;
+        float _tabWidth;
 
         string EngineFiles => _engineFiles ?? DefaultEngineFiles;
         string PrefixDrive => EngineFiles + "/prefix/drive_c";
         string EngineOwner => _engineOwner ?? DefaultEngineOwner;
 
-        void ApplyGlassWindow()
-        {
-            var window = Window;
-            if (window == null) return;
-#pragma warning disable CA1422
-            window.SetStatusBarColor(GlassBgTop);
-            window.SetNavigationBarColor(GlassBgTop);
-#pragma warning restore CA1422
-            window.SetBackgroundDrawable(MakeGlassGradient());
-        }
+        void ApplyGlassWindow() => LiquidGlassUi.ApplyWindow(this);
+        Drawable MakeGlassGradient() => LiquidGlassUi.CreateBackdrop();
 
-        Drawable MakeGlassGradient()
-        {
-            return new GradientDrawable(
-                GradientDrawable.Orientation.TlBr,
-                new[] { GlassBgTop.ToArgb(), GlassBgMid.ToArgb(), GlassBgBottom.ToArgb() });
-        }
+        void StyleGlassPanel(Android.Views.View view, float radiusDp = LiquidGlassTokens.RadiusLg,
+            LiquidGlassLevel level = LiquidGlassLevel.Regular)
+            => LiquidGlassUi.ApplyPanel(view, level, radiusDp);
 
-        Drawable MakeGlassPanel(int radiusDp, Color fill, Color stroke, int strokeDp = 1)
-        {
-            var d = new GradientDrawable();
-            d.SetCornerRadius(Dp(radiusDp));
-            d.SetColor(fill);
-            d.SetStroke(Math.Max(1, Dp(strokeDp)), stroke);
-            return d;
-        }
-
-        void StyleGlassPanel(Android.Views.View view, int radiusDp = 22, Color? fill = null, Color? stroke = null)
-        {
-            if (view == null) return;
-            view.Background = MakeGlassPanel(radiusDp, fill ?? GlassFill, stroke ?? GlassEdge);
-            view.Elevation = Dp(6);
-            view.ClipToOutline = true;
-        }
-
-        void StyleGlassButton(Button b, bool primary = false)
-        {
-            if (b == null) return;
-
-            var normalFill = primary ? Color.Argb(150, 56, 189, 248) : Color.Argb(48, 255, 255, 255);
-            var pressedFill = primary ? Color.Argb(205, 14, 165, 233) : Color.Argb(92, 255, 255, 255);
-            var stroke = primary ? Color.Argb(180, 186, 230, 253) : Color.Argb(88, 255, 255, 255);
-
-            var states = new StateListDrawable();
-            states.AddState(new[] { -Android.Resource.Attribute.StateEnabled },
-                MakeGlassPanel(14, Color.Argb(24, 255, 255, 255), Color.Argb(42, 255, 255, 255)));
-            states.AddState(new[] { Android.Resource.Attribute.StatePressed },
-                MakeGlassPanel(14, pressedFill, stroke));
-            states.AddState(new int[0], MakeGlassPanel(14, normalFill, stroke));
-
-            b.Background = states;
-            b.SetTextColor(GlassText);
-            b.SetAllCaps(false);
-            b.SetTextSize(Android.Util.ComplexUnitType.Sp, 13f);
-            b.SetPadding(Dp(12), Dp(9), Dp(12), Dp(9));
-            b.SetMinimumHeight(Dp(42));
-            b.Elevation = Dp(3);
-        }
-
-        void StyleGlassInput(EditText e)
-        {
-            if (e == null) return;
-            e.Background = MakeGlassPanel(14, GlassInputFill, Color.Argb(76, 255, 255, 255));
-            e.SetTextColor(GlassText);
-            e.SetHintTextColor(GlassMuted);
-            e.SetPadding(Dp(12), Dp(10), Dp(12), Dp(10));
-            e.Elevation = 0;
-        }
-
-        void StyleGlassCheckBox(CheckBox c)
-        {
-            if (c == null) return;
-            c.SetTextColor(GlassText);
-            try { c.ButtonTintList = Android.Content.Res.ColorStateList.ValueOf(GlassAccent); } catch { }
-        }
-
-        void ApplyGlassControls(Android.Views.View view)
-        {
-            if (view == null) return;
-            if (view is CheckBox checkBox) StyleGlassCheckBox(checkBox);
-            else if (view is EditText editText && !(view is Button)) StyleGlassInput(editText);
-            else if (view is Button button) StyleGlassButton(button);
-
-            if (view is Android.Views.ViewGroup group)
-            {
-                for (int i = 0; i < group.ChildCount; i++) ApplyGlassControls(group.GetChildAt(i));
-            }
-        }
+        void ApplyGlassControls(Android.Views.View view) => LiquidGlassUi.ApplyControls(view);
 
         protected override void OnCreate(Bundle savedInstanceState)
         {
@@ -231,7 +157,7 @@ namespace WinPlayInstaller
             // ============ 左列：标题 + 页面区 + 底部导航 ============
             var left = new LinearLayout(this) { Orientation = Orientation.Vertical, LayoutParameters = new LinearLayout.LayoutParams(0, -1, 2.4f) };
             left.SetPadding(Dp(14), Dp(12), Dp(14), Dp(10));
-            StyleGlassPanel(left, 24, Color.Argb(34, 255, 255, 255), Color.Argb(74, 255, 255, 255));
+            StyleGlassPanel(left, LiquidGlassTokens.RadiusLg, LiquidGlassLevel.Regular);
             var title = new TextView(this) { Text = "WinPlay 安装器", TextSize = 22f };
             title.SetTextColor(GlassText);
             left.AddView(title);
@@ -362,6 +288,7 @@ namespace WinPlayInstaller
             pApps.Visibility = Android.Views.ViewStates.Gone;
             pRecent.Visibility = Android.Views.ViewStates.Gone;
             pLog.Visibility = Android.Views.ViewStates.Gone;
+            _tabPages = new Android.Views.View[] { pInstall, pTools, pApps, pRecent, pLog };
             var contentScroll = new ScrollView(this) { LayoutParameters = new LinearLayout.LayoutParams(-1, 0, 1f), FillViewport = true };
             // 关掉边缘拉伸光效与滚动条，让手指拖动更跟手；过度滚动会把一次惯性滑动提前截断
             contentScroll.OverScrollMode = Android.Views.OverScrollMode.Never;
@@ -370,11 +297,25 @@ namespace WinPlayInstaller
             contentScroll.AddView(pages);
             left.AddView(contentScroll);
 
-            // ---- 底部导航栏（Bottom Navigation）----
-            var navRow = new LinearLayout(this) { Orientation = Orientation.Horizontal, LayoutParameters = new LinearLayout.LayoutParams(-1, Dp(88)) };
-            navRow.SetPadding(Dp(6), Dp(4), Dp(6), Dp(4));
-            StyleGlassPanel(navRow, 24, Color.Argb(40, 255, 255, 255), Color.Argb(72, 255, 255, 255));
-            // 5 个 tab 文案必须短：navRow 高度固定 Dp(88)，长文案会被截断
+            // ---- 底部导航栏（LiquidGlassUI GlassBottomBar + ui-motion 11 水滴指示器）----
+            var navHost = new FrameLayout(this);
+            navHost.LayoutParameters = new LinearLayout.LayoutParams(-1, Dp(88));
+            navHost.SetPadding(Dp(6), Dp(4), Dp(6), Dp(4));
+            StyleGlassPanel(navHost, LiquidGlassTokens.RadiusLg, LiquidGlassLevel.Regular);
+            _navHost = navHost;
+
+            _tabIndicator = new Android.Views.View(this) { Clickable = false };
+            _tabIndicator.Background = LiquidGlassUi.CreateDrawable(this, LiquidGlassLevel.Focused, LiquidGlassTokens.RadiusMd);
+            _tabIndicator.Elevation = 0;
+            navHost.AddView(_tabIndicator, new FrameLayout.LayoutParams(0, -1)
+            {
+                Gravity = Android.Views.GravityFlags.Start | Android.Views.GravityFlags.Top
+            });
+
+            var navRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+            navRow.LayoutParameters = new FrameLayout.LayoutParams(-1, -1);
+            _navRow = navRow;
+            // 5 个 tab 文案必须短：导航栏高度固定 Dp(88)，长文案会被截断
             var tabDef = new[] { new[] { "📦", "安装" }, new[] { "🧰", "工具" }, new[] { "🧩", "应用" }, new[] { "🕘", "最近" }, new[] { "📋", "日志" } };
             var tabViews = new (LinearLayout root, TextView icon, TextView label)[5];
             Color active = Color.White, inactive = GlassMuted;
@@ -393,41 +334,88 @@ namespace WinPlayInstaller
             }
             void SelectTab(int idx)
             {
-                pInstall.Visibility = idx == 0 ? Android.Views.ViewStates.Visible : Android.Views.ViewStates.Gone;
-                pTools.Visibility   = idx == 1 ? Android.Views.ViewStates.Visible : Android.Views.ViewStates.Gone;
-                pApps.Visibility    = idx == 2 ? Android.Views.ViewStates.Visible : Android.Views.ViewStates.Gone;
-                pRecent.Visibility  = idx == 3 ? Android.Views.ViewStates.Visible : Android.Views.ViewStates.Gone;
-                pLog.Visibility     = idx == 4 ? Android.Views.ViewStates.Visible : Android.Views.ViewStates.Gone;
+                if (idx < 0 || idx >= _tabPages.Length) return;
+                var previous = _currentTab;
                 for (int i = 0; i < 5; i++)
                 {
                     var selected = i == idx;
-                    tabViews[i].label.SetTextColor(selected ? active : inactive);
-                    tabViews[i].icon.SetTextColor(selected ? active : inactive);
-                    tabViews[i].root.Background = selected
-                        ? MakeGlassPanel(18, Color.Argb(130, 56, 189, 248), Color.Argb(155, 186, 230, 253))
-                        : null;
+                    if (selected)
+                    {
+                        if (previous >= 0 && previous != idx)
+                        {
+                            LiquidGlassMotion.AnimateTextColor(tabViews[i].label, inactive, active, LiquidGlassTokens.MotionRegular);
+                            LiquidGlassMotion.AnimateTextColor(tabViews[i].icon, inactive, active, LiquidGlassTokens.MotionRegular);
+                            LiquidGlassMotion.AnimateSelectedIcon(tabViews[i].icon);
+                        }
+                        else
+                        {
+                            tabViews[i].label.SetTextColor(active);
+                            tabViews[i].icon.SetTextColor(active);
+                        }
+                    }
+                    else if (previous == i)
+                    {
+                        LiquidGlassMotion.AnimateTextColor(tabViews[i].label, active, inactive, LiquidGlassTokens.MotionFast);
+                        LiquidGlassMotion.AnimateTextColor(tabViews[i].icon, active, inactive, LiquidGlassTokens.MotionFast);
+                    }
+                    else
+                    {
+                        tabViews[i].label.SetTextColor(inactive);
+                        tabViews[i].icon.SetTextColor(inactive);
+                    }
+                }
+
+                var newPage = _tabPages[idx];
+                var oldPage = previous >= 0 && previous < _tabPages.Length ? _tabPages[previous] : null;
+                if (oldPage == null || oldPage == newPage)
+                {
+                    for (int i = 0; i < _tabPages.Length; i++)
+                        _tabPages[i].Visibility = i == idx ? Android.Views.ViewStates.Visible : Android.Views.ViewStates.Gone;
+                }
+                else
+                {
+                    for (int i = 0; i < _tabPages.Length; i++)
+                        if (i != previous && i != idx) _tabPages[i].Visibility = Android.Views.ViewStates.Gone;
+                    LiquidGlassMotion.AnimatePageSwap(oldPage, newPage, idx > previous ? 1 : -1, 30);
+                }
+
+                if (_navHost != null && _tabIndicator != null)
+                {
+                    UpdateTabIndicatorBounds();
+                    if (_tabWidth > 0f)
+                    {
+                        var targetX = idx * _tabWidth;
+                        if (previous >= 0 && previous != idx)
+                            LiquidGlassMotion.AnimateTabIndicator(_tabIndicator, previous * _tabWidth, targetX);
+                        else
+                            _tabIndicator.TranslationX = targetX;
+                    }
                 }
 
                 // 五个页面共用一个 ScrollView，不重置会停在上一页的滚动位置、看起来像内容丢失
                 contentScroll.ScrollTo(0, 0);
+                _currentTab = idx;
 
-                // 切到应用/最近页时重新读盘，避免展示过期数据
-                if (idx == 2) _ = RefreshCatalogAsync();
-                if (idx == 3) _ = RefreshRecentAsync();
+                // 切到应用/最近页时重新读盘，数据回来后按 ui-motion 32 错峰浮现
+                if (idx == 2) _ = RefreshCatalogAsync(animateIn: true);
+                if (idx == 3) _ = RefreshRecentAsync(animateIn: true);
             }
             for (int i = 0; i < 5; i++)
             {
                 var idx = i;
                 tabViews[i].root.Clickable = true;
                 tabViews[i].root.Click += (s, e) => SelectTab(idx);
+                LiquidGlassMotion.AttachPressFeedback(tabViews[i].root, 0.96f);
             }
+            navHost.LayoutChange += (s, e) => UpdateTabIndicatorBounds();
+            navHost.AddView(navRow);
             SelectTab(0);
-            left.AddView(navRow);
+            left.AddView(navHost);
 
             // ============ 右列：日志面板（常驻）============
             var right = new LinearLayout(this) { Orientation = Orientation.Vertical, LayoutParameters = new LinearLayout.LayoutParams(0, -1, 1f) };
             right.SetPadding(Dp(14), Dp(12), Dp(14), Dp(12));
-            StyleGlassPanel(right, 24, Color.Argb(34, 255, 255, 255), Color.Argb(74, 255, 255, 255));
+            StyleGlassPanel(right, LiquidGlassTokens.RadiusLg, LiquidGlassLevel.Regular);
             var logTitle = new TextView(this) { Text = "── 操作日志 ──", TextSize = 13f };
             logTitle.SetTextColor(GlassAccent);
             right.AddView(logTitle);
@@ -435,7 +423,7 @@ namespace WinPlayInstaller
             _log.SetTextColor(GlassLogText);
             _log.SetPadding(Dp(8), Dp(8), Dp(8), Dp(8));
             var logScroll = new ScrollView(this) { LayoutParameters = new LinearLayout.LayoutParams(-1, 0, 1f) };
-            logScroll.Background = MakeGlassPanel(16, Color.Argb(78, 4, 10, 26), Color.Argb(56, 255, 255, 255));
+            logScroll.Background = LiquidGlassUi.CreateDrawable(this, LiquidGlassLevel.Elevated, LiquidGlassTokens.RadiusMd);
             // 日志面板同样关掉过度滚动效果：自动滚底与手动滑行不会互相打断
             logScroll.OverScrollMode = Android.Views.OverScrollMode.Never;
             logScroll.VerticalScrollBarEnabled = false;
@@ -454,6 +442,8 @@ namespace WinPlayInstaller
             container.AddView(_rootGate);
 
             ApplyGlassControls(container);
+            LiquidGlassUi.ApplyButton(_launchBtn, LiquidGlassLevel.Focused);
+            LiquidGlassUi.ApplyButton(_rootRetryBtn, LiquidGlassLevel.Focused);
             SetContentView(container);
 
             _mainExe.TextChanged += (s, e) =>
@@ -483,10 +473,36 @@ namespace WinPlayInstaller
             CheckRoot();
         }
 
+        void UpdateTabIndicatorBounds()
+        {
+            if (_navHost == null || _navRow == null || _tabIndicator == null) return;
+            var availW = _navRow.Width;
+            var availH = _navRow.Height;
+            if (availW <= 0 || availH <= 0) return;
+            var tabs = _tabPages != null && _tabPages.Length > 0 ? _tabPages.Length : 5;
+            _tabWidth = availW / (float)tabs;
+            var lp = _tabIndicator.LayoutParameters as FrameLayout.LayoutParams;
+            var width = (int)Math.Round(_tabWidth);
+            if (lp == null)
+            {
+                lp = new FrameLayout.LayoutParams(width, availH)
+                {
+                    Gravity = Android.Views.GravityFlags.Start | Android.Views.GravityFlags.Top
+                };
+            }
+            if (lp.Width != width || lp.Height != availH)
+            {
+                lp.Width = width;
+                lp.Height = availH;
+                _tabIndicator.LayoutParameters = lp;
+            }
+            _tabIndicator.TranslationX = Math.Max(0, _currentTab) * _tabWidth;
+        }
+
         FrameLayout BuildRootGate()
         {
             var gate = new FrameLayout(this) { Clickable = true, Focusable = true };
-            gate.SetBackgroundColor(Color.Argb(232, 5, 9, 24));
+            gate.SetBackgroundColor(LiquidGlassTokens.DarkOverlay);
 
             var card = new LinearLayout(this) { Orientation = Orientation.Vertical };
             card.LayoutParameters = new FrameLayout.LayoutParams(-1, -2, Android.Views.GravityFlags.Center)
@@ -495,8 +511,9 @@ namespace WinPlayInstaller
                 RightMargin = Dp(24)
             };
             card.SetPadding(Dp(24), Dp(28), Dp(24), Dp(24));
-            StyleGlassPanel(card, 26, Color.Argb(58, 255, 255, 255), Color.Argb(110, 186, 230, 253));
+            StyleGlassPanel(card, LiquidGlassTokens.RadiusLg, LiquidGlassLevel.Focused);
             card.Elevation = Dp(16);
+            _rootGateCard = card;
 
             var icon = new TextView(this) { Text = "🔒", TextSize = 38f, Gravity = Android.Views.GravityFlags.Center };
             icon.SetTextColor(GlassAccent);
@@ -530,6 +547,7 @@ namespace WinPlayInstaller
             RunOnUiThread(() =>
             {
                 if (_rootGate == null) return;
+                _rootGate.Alpha = 1f;
                 _rootGate.Visibility = Android.Views.ViewStates.Visible;
                 if (_rootGateTitle != null) _rootGateTitle.Text = "正在检测 Root 权限…";
                 if (_rootGateMessage != null) _rootGateMessage.Text = "正在验证 SukiSU / KernelSU 授权，请稍候";
@@ -543,6 +561,7 @@ namespace WinPlayInstaller
             RunOnUiThread(() =>
             {
                 if (_rootGate == null) return;
+                _rootGate.Alpha = 1f;
                 _rootGate.Visibility = Android.Views.ViewStates.Visible;
                 if (_rootGateTitle != null) _rootGateTitle.Text = "软件不可用";
                 if (_rootGateMessage != null)
@@ -550,6 +569,7 @@ namespace WinPlayInstaller
                         + (string.IsNullOrWhiteSpace(reason) ? "" : "\n\n" + TakeSafe(reason, 180));
                 if (_rootRetryBtn != null) _rootRetryBtn.Visibility = Android.Views.ViewStates.Visible;
                 if (_rootExitBtn != null) _rootExitBtn.Visibility = Android.Views.ViewStates.Visible;
+                LiquidGlassMotion.AnimateGateCard(_rootGateCard);
             });
         }
 
@@ -567,7 +587,25 @@ namespace WinPlayInstaller
                 {
                     RunOnUiThread(() =>
                     {
-                        if (_rootGate != null) _rootGate.Visibility = Android.Views.ViewStates.Gone;
+                        if (_rootGate != null && _rootGate.Visibility == Android.Views.ViewStates.Visible)
+                        {
+                            if (LiquidGlassMotion.AnimationsEnabled(this))
+                            {
+                                _rootGate.Animate().Cancel();
+                                _rootGate.Animate().Alpha(0f).SetDuration(LiquidGlassTokens.MotionFast)
+                                    .SetInterpolator(LiquidGlassMotion.EaseIn)
+                                    .WithEndAction(new Java.Lang.Runnable(() =>
+                                    {
+                                        _rootGate.Visibility = Android.Views.ViewStates.Gone;
+                                        _rootGate.Alpha = 1f;
+                                    }))
+                                    .Start();
+                            }
+                            else
+                            {
+                                _rootGate.Visibility = Android.Views.ViewStates.Gone;
+                            }
+                        }
                     });
                     Log("✓ root 就绪（SukiSU 已授权）。");
                 }
@@ -1796,14 +1834,14 @@ echo __WINE_EXIT=$RC
 
         /// <summary>重新读取清单并刷新界面；失败时保留旧列表不白屏。</summary>
         /// <returns>加载完成的任务。</returns>
-        async Task RefreshCatalogAsync()
+        async Task RefreshCatalogAsync(bool animateIn = false)
         {
             try
             {
                 _catalog = await AppCatalog.LoadAsync() ?? new List<AppEntry>();
                 if (_debugChk != null) _debugChk.Checked = AppCatalog.Debug;
                 RebuildMountRows();
-                RebuildCatalogRows();
+                RebuildCatalogRows(animateIn);
                 if (_catalogPathHint != null) _catalogPathHint.Text = "包数据库：" + AppCatalog.CatalogPath;
             }
             catch (Exception ex)
@@ -1814,12 +1852,12 @@ echo __WINE_EXIT=$RC
 
         /// <summary>重新读取最近使用并刷新界面。</summary>
         /// <returns>加载完成的任务。</returns>
-        async Task RefreshRecentAsync()
+        async Task RefreshRecentAsync(bool animateIn = false)
         {
             try
             {
                 _recents = new List<RecentEntry>(await RecentStore.LoadAsync());
-                RebuildRecentRows();
+                RebuildRecentRows(animateIn);
                 if (_recentPathHint != null) _recentPathHint.Text = "记录文件：" + RecentStore.RecentPath;
             }
             catch (Exception ex)
@@ -2275,7 +2313,7 @@ echo __WINE_EXIT=$RC
         }
 
         /// <summary>重建应用列表；为空时显示提示文字。</summary>
-        void RebuildCatalogRows()
+        void RebuildCatalogRows(bool animateIn = false)
         {
             if (_listCatalog == null) return;
             _listCatalog.RemoveAllViews();
@@ -2286,13 +2324,16 @@ echo __WINE_EXIT=$RC
                 return;
             }
 
+            var rows = new List<Android.Views.View>();
             foreach (var entry in _catalog)
             {
                 var block = BuildCatalogRow(entry);
                 block.LayoutParameters = new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(8) };
                 _listCatalog.AddView(block);
+                rows.Add(block);
             }
             ApplyGlassControls(_listCatalog);
+            if (animateIn) LiquidGlassMotion.AnimateStaggerIn(rows, 24, 40);
         }
 
         /// <summary>构建一条应用行：运行、创建快捷方式、查看参数、重新安装与删除。</summary>
@@ -2302,7 +2343,7 @@ echo __WINE_EXIT=$RC
         {
             var block = new LinearLayout(this) { Orientation = Orientation.Vertical };
             block.SetPadding(Dp(10), Dp(8), Dp(10), Dp(10));
-            StyleGlassPanel(block, 16, Color.Argb(36, 255, 255, 255), Color.Argb(66, 255, 255, 255));
+            StyleGlassPanel(block, LiquidGlassTokens.RadiusMd, LiquidGlassLevel.Elevated);
 
             var top = new LinearLayout(this) { Orientation = Orientation.Horizontal };
             var open = new Button(this) { Text = "▶ " + entry.DisplayName };
@@ -2342,7 +2383,7 @@ echo __WINE_EXIT=$RC
         }
 
         /// <summary>重建最近使用列表；为空时显示提示文字。</summary>
-        void RebuildRecentRows()
+        void RebuildRecentRows(bool animateIn = false)
         {
             if (_listRecent == null) return;
             _listRecent.RemoveAllViews();
@@ -2353,11 +2394,12 @@ echo __WINE_EXIT=$RC
                 return;
             }
 
+            var rows = new List<Android.Views.View>();
             foreach (var item in _recents)
             {
                 var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };
                 row.SetPadding(Dp(8), Dp(6), Dp(8), Dp(6));
-                StyleGlassPanel(row, 14, Color.Argb(34, 255, 255, 255), Color.Argb(64, 255, 255, 255));
+                StyleGlassPanel(row, LiquidGlassTokens.RadiusMd, LiquidGlassLevel.Regular);
                 row.LayoutParameters = new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(6) };
 
                 var open = new Button(this) { Text = "🕘 " + item.Name + " · " + AppEntry.LastSegment(item.Exe) };
@@ -2374,8 +2416,10 @@ echo __WINE_EXIT=$RC
                 row.AddView(del);
 
                 _listRecent.AddView(row);
+                rows.Add(row);
             }
             ApplyGlassControls(_listRecent);
+            if (animateIn) LiquidGlassMotion.AnimateStaggerIn(rows, 24, 40);
         }
 
         /// <summary>重建目录映射行；点击盘符立即重新应用，点击 ✕ 删除并保存。</summary>
@@ -2397,7 +2441,7 @@ echo __WINE_EXIT=$RC
             {
                 var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };
                 row.SetPadding(Dp(8), Dp(6), Dp(8), Dp(6));
-                StyleGlassPanel(row, 14, Color.Argb(34, 255, 255, 255), Color.Argb(64, 255, 255, 255));
+                StyleGlassPanel(row, LiquidGlassTokens.RadiusMd, LiquidGlassLevel.Regular);
                 row.LayoutParameters = new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(6) };
 
                 var drive = new Button(this) { Text = m.Drive };

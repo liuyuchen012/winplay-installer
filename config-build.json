@@ -1,14 +1,14 @@
 {
-  "versionName": "1.0.6",
-  "versionCode": 3,
+  "versionName": "1.0.7",
+  "versionCode": 4,
   "prerelease": true,
   "draft": false,
-  "releaseName": "WinPlay Installer v1.0.6",
-  "tagName": "v1.0.6",
+  "releaseName": "WinPlay Installer v1.0.7",
+  "tagName": "v1.0.7",
   "releaseNotes": [
-    "新增启动 Root 权限检测：未获取权限时全屏提示软件不可用并阻止继续操作",
-    "界面升级为玻璃拟态风格：半透明玻璃面板、渐变背景与圆角交互控件",
-    "优化应用管理、最近使用和日志面板的视觉层次",
+    "UI 重构：接入 LiquidGlassUI 设计 Token 与液态玻璃材质（.NET Android 同源移植）",
+    "新增玻璃高光边缘、折射带缩放、环境光背景与多层玻璃面板",
+    "按 ui-motion 规范加入按压回弹、按钮选中图标弹跳、底栏胶囊流动、页面轻推转场与列表错峰浮现",
     "本版本以预发布（Pre-release）形式构建"
   ]
 }
