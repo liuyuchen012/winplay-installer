@@ -4,8 +4,8 @@
 
 | 方案 | 适用场景 | 与官方 APK 的关系 |
 |---|---|---|
-| A. 复用官方固定签名 | 获得上游维护者明确授权、需要让用户直接从官方版覆盖升级到 Fork 版 | 签名一致，可覆盖安装（`versionCode` 不能低于已安装版本） |
-| B. 使用自己的固定签名 | 独立 Fork、二次开发、未获官方签名授权 | 签名不同，首次安装前必须卸载官方版一次（会清空应用数据） |
+| A. 复用官方固定签名（推荐用于需要无损互刷的分支） | 获得上游维护者明确授权、需要让用户直接从官方版覆盖升级到 Fork 版 | 签名一致，可覆盖安装（`versionCode` 不能低于已安装版本） |
+| B. 使用自己的固定签名 | 独立 Fork、二次开发、未获官方签名授权 | 签名不同，首次安装前必须卸载官方版一次（会清空应用私有数据，需按下方流程备份迁移） |
 
 > 官方签名密钥属于敏感凭据，**不会也不应该提交到仓库**。未获授权请不要索要或传播官方 keystore；独立 Fork 请使用方案 B，或修改 `WinPlayInstaller.csproj` 中的 `ApplicationId` 与官方版并存。
 
@@ -15,6 +15,111 @@
 
 - 证书 DN：`CN=WinPlay Installer, O=WinPlay, C=CN`
 - 证书 SHA-256：`792a8693c140b17566ecec51a84ae7ee578d03c5fb20b5da4b6b6f10e93b73a8`
+
+## 推荐版：保证用户数据在各分支之间完整、安全转换
+
+如果希望用户可以在官方版、主分支与各个 Fork 分支之间来回切换而不丢数据，按以下约定执行。
+
+### 1. 需要无损互刷的分支必须满足的兼容条件
+
+以下条件缺一不可：
+
+| 条件 | 要求 | 不满足的后果 |
+|---|---|---|
+| `ApplicationId` | 所有互刷分支都保持 `com.winplay.installer` | 包名不同会被系统视为另一个应用，数据不共享 |
+| 签名证书 | 所有互刷分支使用**同一 keystore**（推荐的官方签名，或由可信分支组统一维护的共享 keystore） | 签名不同无法覆盖安装，必须卸载旧版 |
+| `versionCode` | 所有分支的发版号**全局单调递增**，不能只在本分支内递增 | 切到 `versionCode` 更低的分支会被系统拒绝（`INSTALL_FAILED_VERSION_DOWNGRADE`） |
+| 数据格式 | `apps.json` 只能做向后兼容的字段扩展，不能删除/重命名已有字段 | 从新分支切回旧分支时，旧分支可能丢掉新字段 |
+
+推荐的分支模型：
+
+- **稳定版 / 预发布版 / 可信 Fork**：共用官方固定签名，发布前统一协调 `versionCode`，用户可直接覆盖升级，应用私有数据与 `/sdcard/WinPlay` 都会保留；
+- **独立实验分支**：如果坚持使用自己的 keystore，必须视为“另一个签名体系”，在 Release 说明中明确首次切换需要备份、卸载、迁移；不建议让普通用户把不同 keystore 的分支当作可直接互刷的版本；
+- **不建议每个分支各自生成一份 keystore**：那样所有跨分支切换都会触发签名冲突，既无法保证数据，也会频繁要求用户卸载。
+
+### 2. 本应用的用户数据实际存放在哪里
+
+切换前先分清哪些数据卸载后会保留、哪些会丢失：
+
+| 数据 | 路径 | 卸载后是否保留 | 说明 |
+|---|---|---|---|
+| 应用清单、全局设置、盘符映射 | `/sdcard/WinPlay/apps.json` | 保留 | 首选且主要的数据文件，位于共享存储 |
+| 最近使用记录 | `/sdcard/WinPlay/recent.json` | 保留 | 首选位置；但若 `/sdcard/WinPlay` 不可写，会自动回退到私有目录 |
+| 图标缓存 | `/sdcard/WinPlay/icons/cache/` | 保留（可重建） | 非关键数据，丢失会自动重新提取 |
+| 清单私有回退 | `/data/user/0/com.winplay.installer/files/apps.json` | **卸载即删除** | `/sdcard/WinPlay` 不可写时使用 |
+| 最近使用私有回退 | `/data/user/0/com.winplay.installer/files/recent.json` | **卸载即删除** | 当前设备上很常见，切换前务必检查并备份 |
+| Wine 容器与已安装游戏 | `/data/user/0/com.xiaomi.winplay/files/`、D: 映射的外部目录 | 不随安装器卸载删除 | 属于 WinPlay 引擎/共享存储数据；卸载安装器不会清理它们 |
+| 桌面快捷方式 | 系统桌面 | 可能被系统移除 | 重装后通过应用页重新创建 |
+| SukiSU / KernelSU 授权 | root 管理器 | 需重新授权 | 卸载重装后系统 UID 变化，需在 root 管理器中重新授予 |
+
+实际路径可在应用内确认：
+
+- **应用页**顶部「包数据库」；
+- **最近页**顶部「记录文件」。
+
+如果「记录文件」显示 `/data/user/0/com.winplay.installer/files/recent.json`，说明已经回退到私有目录，跨签名切换前**必须**执行下面的私有文件备份/恢复；如果只显示 `/sdcard/WinPlay/recent.json`，卸载通常不会删除该文件。
+
+> 不要依赖系统云备份/换机助手来跨签名恢复：不同签名或不同安装来源可能无法恢复应用私有数据。重要数据请按下面步骤手动备份。
+
+### 3. 用户跨签名分支切换的标准流程
+
+仅当新旧版本签名不同（例如官方版 ↔ 自签名 Fork，或两个不同 keystore 的 Fork）时才需要卸载；同签名且 `versionCode` 不降级时直接 `adb install -r` 即可。
+
+**步骤 1：切换前检查并备份**
+
+先尽量在应用内确认数据已写入 `/sdcard/WinPlay`，然后把私有回退文件和安全备份目录复制到共享存储：
+
+```bash
+adb shell su -c 'mkdir -p /sdcard/WinPlay/backup/private && if [ -d /data/user/0/com.winplay.installer/files ]; then cp -af /data/user/0/com.winplay.installer/files/. /sdcard/WinPlay/backup/private/; fi'
+```
+
+再把整个 `/sdcard/WinPlay` 打包到 Download 并拉到电脑/云端（即使卸载通常保留共享存储，也建议留一份外部备份）：
+
+```bash
+adb shell su -c 'tar -cf /sdcard/Download/WinPlay-backup.tar -C /sdcard WinPlay'
+adb pull /sdcard/Download/WinPlay-backup.tar .
+```
+
+如果有需要留存的日志或问题现场，先在「日志」页导出日志；备份包含本机路径等隐私信息，不要上传到公开 Issue。
+
+**步骤 2：卸载旧版本并安装新分支 APK**
+
+```bash
+adb uninstall com.winplay.installer
+adb install com.winplay.installer-Signed.apk
+```
+
+始终只安装带 `-Signed` 的 APK。
+
+**步骤 3：恢复数据**
+
+检查 `/sdcard/WinPlay/apps.json` 是否存在；如果共享存储被清理过，先恢复 tar：
+
+```bash
+adb push WinPlay-backup.tar /sdcard/Download/
+adb shell su -c 'tar -xf /sdcard/Download/WinPlay-backup.tar -C /sdcard'
+```
+
+如果之前备份过私有回退文件，先启动一次新版本让系统创建应用数据目录（若目录已存在可跳过），然后**强制停止**，再恢复并修正属主/SELinux 上下文：
+
+```bash
+adb shell am force-stop com.winplay.installer
+adb shell su -c 'mkdir -p /data/user/0/com.winplay.installer/files && cp -af /sdcard/WinPlay/backup/private/. /data/user/0/com.winplay.installer/files/ && chown -R $(stat -c %u:%g /data/user/0/com.winplay.installer) /data/user/0/com.winplay.installer/files && restorecon -R /data/user/0/com.winplay.installer/files'
+```
+
+然后启动应用，确认应用列表、盘符映射、最近使用记录都在；最后按提示重新授予 root 权限并重建需要的桌面快捷方式。若 `restorecon` 在个别 ROM 上不存在，可忽略该条，但 `chown` 必须执行，否则应用无权读取恢复的文件。
+
+### 4. 分支维护者发布前检查清单
+
+- [ ] 本次发布是否保持 `ApplicationId=com.winplay.installer`？
+- [ ] 是否明确本次 APK 的签名归属（官方签名 / 共享 Fork 签名 / 独立签名），并在 Release 说明中告知用户能否直接覆盖升级？
+- [ ] `versionCode` 是否高于所有支持平滑升级的既有分支版本？不要只在本分支内比较；
+- [ ] 是否验证过 `apksigner verify --print-certs` 指纹符合预期？
+- [ ] 若改动过 `apps.json` 字段：是否只新增可选字段、保持旧字段兼容？是否提醒用户“新分支保存后切回旧分支可能丢弃新字段”，并要求先备份？
+- [ ] 是否确认数据优先落盘到 `/sdcard/WinPlay/apps.json` 与 `/sdcard/WinPlay/recent.json`，且测试过卸载/重装后仍可恢复？
+- [ ] 是否在 Release 说明中写明签名变更/需要卸载重装的提示，并提醒备份 `/sdcard/WinPlay` 与私有回退文件？
+
+> 最安全、最省事的结论：**让需要互刷的分支共用同一签名（官方签名或统一维护的共享签名）和同一包名，并统一协调 `versionCode`**。做不到共签时，严格按上面的备份/卸载/恢复流程执行，绝不直接让用户卸载后裸装。
 
 ## 一、在 Fork 仓库配置 Actions Secrets
 
