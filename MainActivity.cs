@@ -2670,25 +2670,77 @@ echo __WINE_EXIT=$RC
         {
             try
             {
-                var docId = uri.LastPathSegment;      // 形如 primary:Games
+                string docId = null;
+                try { docId = Android.Provider.DocumentsContract.GetTreeDocumentId(uri); }
+                catch { /* 非 documents provider 回退到 LastPathSegment */ }
+                if (string.IsNullOrEmpty(docId)) docId = uri.LastPathSegment;
                 if (string.IsNullOrEmpty(docId)) return null;
 
+                if (docId.StartsWith("raw:", StringComparison.OrdinalIgnoreCase))
+                    return NormalizeAbsoluteDocPath(docId.Substring(4));
+
                 var idx = docId.IndexOf(':');
-                if (idx < 0) return null;
+                if (idx <= 0) return null;
 
                 var volume = docId.Substring(0, idx);
                 var relative = docId.Substring(idx + 1);
-                var root = volume.Equals("primary", StringComparison.OrdinalIgnoreCase)
-                    ? "/storage/emulated/0"
-                    : "/storage/" + volume;
+                if (volume.Equals("document", StringComparison.OrdinalIgnoreCase)
+                    || volume.Equals("msf", StringComparison.OrdinalIgnoreCase)
+                    || volume.Equals("downloads", StringComparison.OrdinalIgnoreCase))
+                    return null;
 
-                return string.IsNullOrEmpty(relative) ? root : root + "/" + relative;
+                return BuildVolumeDocPath(volume, relative);
             }
             catch (Exception ex)
             {
                 Log("解析目录 URI 失败：" + ex.Message);
                 return null;
             }
+        }
+
+        static string BuildVolumeDocPath(string volume, string relative)
+        {
+            var isPrimary = volume.Equals("primary", StringComparison.OrdinalIgnoreCase);
+            var root = isPrimary ? "/storage/emulated/0" : "/storage/" + volume;
+            var rel = Regex.Replace((relative ?? "").Replace('\\', '/'), "/{2,}", "/").TrimStart('/');
+
+            if (isPrimary)
+            {
+                // HyperOS 部分文件选择器会在 docId 中带完整卷路径
+                // （如 primary:/storage/emulated/0/... 或 primary:sdcard/...），剥掉重复前缀。
+                while (true)
+                {
+                    if (rel.StartsWith("storage/emulated/0/", StringComparison.OrdinalIgnoreCase))
+                        rel = rel.Substring("storage/emulated/0/".Length);
+                    else if (rel.Equals("storage/emulated/0", StringComparison.OrdinalIgnoreCase))
+                        rel = "";
+                    else if (rel.StartsWith("sdcard/", StringComparison.OrdinalIgnoreCase))
+                        rel = rel.Substring("sdcard/".Length);
+                    else if (rel.Equals("sdcard", StringComparison.OrdinalIgnoreCase))
+                        rel = "";
+                    else if (rel.StartsWith("mnt/sdcard/", StringComparison.OrdinalIgnoreCase))
+                        rel = rel.Substring("mnt/sdcard/".Length);
+                    else break;
+                }
+            }
+            else
+            {
+                var volumePrefix = "storage/" + volume.Trim('/') + "/";
+                while (rel.StartsWith(volumePrefix, StringComparison.OrdinalIgnoreCase))
+                    rel = rel.Substring(volumePrefix.Length);
+            }
+
+            return string.IsNullOrEmpty(rel) ? root : root + "/" + rel;
+        }
+
+        static string NormalizeAbsoluteDocPath(string path)
+        {
+            var p = Regex.Replace((path ?? "").Replace('\\', '/'), "/{2,}", "/");
+            const string primaryRoot = "/storage/emulated/0/";
+            var duplicate = primaryRoot + "storage/emulated/0/";
+            while (p.StartsWith(duplicate, StringComparison.OrdinalIgnoreCase))
+                p = primaryRoot + p.Substring(duplicate.Length);
+            return p;
         }
 
         /// <summary>
@@ -2709,7 +2761,8 @@ echo __WINE_EXIT=$RC
                 if (string.IsNullOrEmpty(docId)) return null;
 
                 // raw: 前缀表示 docId 本身就是绝对路径
-                if (docId.StartsWith("raw:", StringComparison.OrdinalIgnoreCase)) return docId.Substring(4);
+                if (docId.StartsWith("raw:", StringComparison.OrdinalIgnoreCase))
+                    return NormalizeAbsoluteDocPath(docId.Substring(4));
 
                 var idx = docId.IndexOf(':');
                 if (idx <= 0) return null;
@@ -2723,11 +2776,7 @@ echo __WINE_EXIT=$RC
                     || volume.Equals("downloads", StringComparison.OrdinalIgnoreCase))
                     return null;
 
-                var root = volume.Equals("primary", StringComparison.OrdinalIgnoreCase)
-                    ? "/storage/emulated/0"
-                    : "/storage/" + volume;
-
-                return string.IsNullOrEmpty(relative) ? root : root + "/" + relative;
+                return BuildVolumeDocPath(volume, relative);
             }
             catch (Exception ex)
             {
