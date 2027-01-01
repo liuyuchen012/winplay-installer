@@ -142,6 +142,8 @@ adb install -r bin/Release/net10.0-android/com.winplay.installer-Signed.apk
 
 本地构建可放置未入库的 `signing.props`（MSBuild 属性 `AndroidKeyStore` / `AndroidSigningKeyStore` / `AndroidSigningKeyAlias` / `AndroidSigningKeyPass` / `AndroidSigningStorePass`）以及 `signing/` 目录中的固定 keystore，项目会自动导入；请妥善备份 keystore 与密码。
 
+Fork 仓库配置相同签名、生成独立 keystore、校验指纹与覆盖安装/签名冲突处理见 [Fork 仓库签名指南](FORK-SIGNING.md)。
+
 ## 使用示例（实测截图）
 
 **Steam**（桌面快捷方式一键启动，引擎官方入口）：
