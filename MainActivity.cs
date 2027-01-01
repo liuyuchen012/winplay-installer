@@ -144,6 +144,30 @@ namespace WinPlayInstaller
 
         void ApplyGlassControls(Android.Views.View view) => LiquidGlassUi.ApplyControls(view);
 
+        void SetMargins(Android.Views.View view, int leftDp, int topDp, int rightDp, int bottomDp)
+        {
+            if (view == null) return;
+            var lp = view.LayoutParameters as Android.Views.ViewGroup.MarginLayoutParams;
+            if (lp == null) lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.SetMargins(Dp(leftDp), Dp(topDp), Dp(rightDp), Dp(bottomDp));
+            view.LayoutParameters = lp;
+        }
+
+        void Stack(LinearLayout parent, Android.Views.View child, int bottomDp = 12, int topDp = 0)
+        {
+            if (parent == null || child == null) return;
+            var lp = child.LayoutParameters as LinearLayout.LayoutParams ?? new LinearLayout.LayoutParams(-1, -2);
+            lp.TopMargin = Dp(topDp);
+            lp.BottomMargin = Dp(bottomDp);
+            parent.AddView(child, lp);
+        }
+
+        LinearLayout.LayoutParams Weighted(int leftGapDp = 0)
+            => new LinearLayout.LayoutParams(0, -2, 1f) { LeftMargin = Dp(leftGapDp) };
+
+        LinearLayout.LayoutParams Wrap(int leftGapDp = 0)
+            => new LinearLayout.LayoutParams(-2, -2) { LeftMargin = Dp(leftGapDp) };
+
         protected override void OnCreate(Bundle savedInstanceState)
         {
             base.OnCreate(savedInstanceState);
@@ -152,21 +176,23 @@ namespace WinPlayInstaller
             // 左右布局根容器：左＝操作区（页面+底部导航），右＝日志面板
             var root = new LinearLayout(this) { Orientation = Orientation.Horizontal };
             root.Background = MakeGlassGradient();
-            root.SetPadding(Dp(16), Dp(12), Dp(16), Dp(8));
+            root.SetPadding(Dp(16), Dp(12), Dp(16), Dp(12));
 
             // ============ 左列：标题 + 页面区 + 底部导航 ============
-            var left = new LinearLayout(this) { Orientation = Orientation.Vertical, LayoutParameters = new LinearLayout.LayoutParams(0, -1, 2.4f) };
-            left.SetPadding(Dp(14), Dp(12), Dp(14), Dp(10));
+            var left = new LinearLayout(this) { Orientation = Orientation.Vertical, LayoutParameters = new LinearLayout.LayoutParams(0, -1, 2.4f) { RightMargin = Dp(12) } };
+            left.SetPadding(Dp(18), Dp(16), Dp(18), Dp(14));
             StyleGlassPanel(left, LiquidGlassTokens.RadiusLg, LiquidGlassLevel.Regular);
             var title = new TextView(this) { Text = "WinPlay 安装器", TextSize = 22f };
             title.SetTextColor(GlassText);
+            SetMargins(title, 0, 0, 0, 12);
             left.AddView(title);
 
             // ---- 页 1：安装 ----
             var pInstall = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            pInstall.SetPadding(Dp(2), Dp(2), Dp(2), Dp(8));
             var pickBtn = new Button(this) { Text = "① 选择 exe（直接从原位置运行）" };
             pickBtn.Click += (s, e) => PickFile();
-            pInstall.AddView(pickBtn);
+            Stack(pInstall, pickBtn, 12);
 
             _launchBtn = new Button(this) { Text = "② 运行 exe（工作目录 = exe 所在文件夹）" };
             _launchBtn.Click += async (s, e) =>
@@ -189,65 +215,66 @@ namespace WinPlayInstaller
                 }
                 else Log("请填写主程序路径，或在「程序清单」页选择一项。");
             };
-            pInstall.AddView(_launchBtn);
+            Stack(pInstall, _launchBtn, 12);
 
             _name = new EditText(this) { Hint = "名称（快捷方式显示名）" };
-            pInstall.AddView(_name);
+            Stack(pInstall, _name, 10);
 
             _quietArgs = new EditText(this) { Hint = "静默参数（留空 = 按安装器类型自动决定）", Text = "", TextSize = 13f };
-            pInstall.AddView(_quietArgs);
+            Stack(pInstall, _quietArgs, 12);
             // 不再需要静默参数：安装流程已隐藏，只保留直接启动
             _quietArgs.Visibility = Android.Views.ViewStates.Gone;
 
             _autoBtn = new Button(this) { Text = "② 自动安装 + 创建快捷方式（root，首选）", Enabled = false };
             _autoBtn.Click += (s, e) => _ = RunAutoInstall();
-            pInstall.AddView(_autoBtn);
+            Stack(pInstall, _autoBtn, 12);
             _autoBtn.Visibility = Android.Views.ViewStates.Gone;   // 安装流程已隐藏，保留代码便于日后恢复
 
             _wizardBtn = new Button(this) { Text = "③ 引擎图形安装向导（静默失败时用）", Enabled = false };
             _wizardBtn.Click += (s, e) => LaunchWizard();
-            pInstall.AddView(_wizardBtn);
+            Stack(pInstall, _wizardBtn, 12);
             _wizardBtn.Visibility = Android.Views.ViewStates.Gone;
 
             _zipBtn = new Button(this) { Text = "④ zip 便携版解压到容器（免安装绿色软件）", Enabled = false };
             _zipBtn.Click += (s, e) => _ = RunZipExtract();
-            pInstall.AddView(_zipBtn);
+            Stack(pInstall, _zipBtn, 12);
             _zipBtn.Visibility = Android.Views.ViewStates.Gone;
 
             _mainExe = new EditText(this) { Hint = "③ 主程序路径（选择后自动填入，也可手改）", TextSize = 13f };
-            pInstall.AddView(_mainExe);
+            Stack(pInstall, _mainExe, 12);
 
             _shortcutBtn = new Button(this) { Text = "④ 创建桌面快捷方式", Enabled = false };
             _shortcutBtn.Click += (s, e) => _ = CreateShortcutAsync(_name.Text?.Trim(), GetMainPath());
-            pInstall.AddView(_shortcutBtn);
+            Stack(pInstall, _shortcutBtn, 12);
 
 
             _pathInput = new EditText(this) { Hint = "①-备 直接输入安装包路径（选择器不可用时，如 /sdcard/Download/app.exe）", TextSize = 13f };
-            pInstall.AddView(_pathInput);
+            Stack(pInstall, _pathInput, 12);
             _pathInput.Visibility = Android.Views.ViewStates.Gone;   // 手输安装包路径已不再需要
 
             var pathBtn = new Button(this) { Text = "用上面路径安装" };
             pathBtn.Click += (s, e) => _ = InstallByPath();
-            pInstall.AddView(pathBtn);
+            Stack(pInstall, pathBtn, 12);
             pathBtn.Visibility = Android.Views.ViewStates.Gone;
 
             // ---- 页 2：工具 ----
             var pTools = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            pTools.SetPadding(Dp(2), Dp(2), Dp(2), Dp(8));
             var tipT = new TextView(this) { Text = "快捷方式一条龙与引擎问题修复", TextSize = 13f };
             tipT.SetTextColor(GlassMuted);
-            pTools.AddView(tipT);
+            Stack(pTools, tipT, 10);
 
             _steamBtn = new Button(this) { Text = "⑧ 一键添加 Steam 桌面快捷方式" };
             _steamBtn.Click += (s, e) => _ = AddSteamShortcut();
-            pTools.AddView(_steamBtn);
+            Stack(pTools, _steamBtn, 12);
 
             _fixBtn = new Button(this) { Text = "⑨ 引擎启动修复（初始化失败/卡99%时点这里）" };
             _fixBtn.Click += (s, e) => _ = FixEngineStart();
-            pTools.AddView(_fixBtn);
+            Stack(pTools, _fixBtn, 10);
 
             var tipFix = new TextView(this) { Text = "⑨ 会先清理残留 wine 会话（防引擎冷启动 NPE），再触发引擎官方初始化入口。", TextSize = 12f };
             tipFix.SetTextColor(GlassWarnText);
-            pTools.AddView(tipFix);
+            Stack(pTools, tipFix, 4);
 
             // ---- 工具页底部：目录映射 + 诊断开关 ----
             // 这两个方法内部会创建 _forceScriptChk 与 _debugChk，是启动流程的前置依赖
@@ -256,31 +283,34 @@ namespace WinPlayInstaller
 
             // ---- 页 3：日志与反馈 ----
             var pLog = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            pLog.SetPadding(Dp(2), Dp(2), Dp(2), Dp(8));
             var exportBtn = new Button(this) { Text = "⑩ 导出详细日志（含 root 通信/wine 调用全过程）" };
             exportBtn.Click += (s, e) => _ = ExportLog();
-            pLog.AddView(exportBtn);
+            Stack(pLog, exportBtn, 22);
 
             var fbTitle = new TextView(this) { Text = "── 问题反馈（自动创建 GitHub Issue）──", TextSize = 14f };
             fbTitle.SetTextColor(GlassAccent);
-            pLog.AddView(fbTitle);
+            Stack(pLog, fbTitle, 10);
 
             _fbDesc = new EditText(this) { Hint = "问题描述：机型/系统版本/操作步骤/现象…", TextSize = 13f };
-            pLog.AddView(_fbDesc);
+            Stack(pLog, _fbDesc, 10);
 
             var fbSend = new Button(this) { Text = "⑪ 生成反馈并打开 GitHub 提交页（你登录后点击提交即可）" };
             fbSend.Click += (s, e) => _ = OpenFeedbackSubmit();
-            pLog.AddView(fbSend);
+            Stack(pLog, fbSend, 12);
 
             var fbCopy = new Button(this) { Text = "复制反馈内容到剪贴板（无 Token 时用）" };
             fbCopy.Click += (s, e) => CopyFeedback();
-            pLog.AddView(fbCopy);
+            Stack(pLog, fbCopy, 8);
 
             // ---- 页面容器（滚动，键盘弹出可滚）----
             var pages = new LinearLayout(this) { Orientation = Orientation.Vertical, LayoutParameters = new LinearLayout.LayoutParams(-1, -2) };
             // ---- 页 4：程序清单 / 页 5：最近使用 ----
             var pApps = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            pApps.SetPadding(Dp(2), Dp(2), Dp(2), Dp(8));
             BuildAppsPage(pApps);
             var pRecent = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            pRecent.SetPadding(Dp(2), Dp(2), Dp(2), Dp(8));
             BuildRecentPage(pRecent);
 
             pages.AddView(pInstall); pages.AddView(pTools); pages.AddView(pApps); pages.AddView(pRecent); pages.AddView(pLog);
@@ -289,7 +319,7 @@ namespace WinPlayInstaller
             pRecent.Visibility = Android.Views.ViewStates.Gone;
             pLog.Visibility = Android.Views.ViewStates.Gone;
             _tabPages = new Android.Views.View[] { pInstall, pTools, pApps, pRecent, pLog };
-            var contentScroll = new ScrollView(this) { LayoutParameters = new LinearLayout.LayoutParams(-1, 0, 1f), FillViewport = true };
+            var contentScroll = new ScrollView(this) { LayoutParameters = new LinearLayout.LayoutParams(-1, 0, 1f) { BottomMargin = Dp(12) }, FillViewport = true };
             // 关掉边缘拉伸光效与滚动条，让手指拖动更跟手；过度滚动会把一次惯性滑动提前截断
             contentScroll.OverScrollMode = Android.Views.OverScrollMode.Never;
             contentScroll.VerticalScrollBarEnabled = false;
@@ -297,37 +327,41 @@ namespace WinPlayInstaller
             contentScroll.AddView(pages);
             left.AddView(contentScroll);
 
-            // ---- 底部导航栏（LiquidGlassUI GlassBottomBar + ui-motion 11 水滴指示器）----
+            // ---- 底部导航栏（扁平线性图标 + 轻量胶囊指示器）----
             var navHost = new FrameLayout(this);
-            navHost.LayoutParameters = new LinearLayout.LayoutParams(-1, Dp(88));
-            navHost.SetPadding(Dp(6), Dp(4), Dp(6), Dp(4));
+            navHost.LayoutParameters = new LinearLayout.LayoutParams(-1, Dp(80));
+            navHost.SetPadding(Dp(6), Dp(6), Dp(6), Dp(6));
             StyleGlassPanel(navHost, LiquidGlassTokens.RadiusLg, LiquidGlassLevel.Regular);
             _navHost = navHost;
 
             _tabIndicator = new Android.Views.View(this) { Clickable = false };
-            _tabIndicator.Background = LiquidGlassUi.CreateDrawable(this, LiquidGlassLevel.Focused, LiquidGlassTokens.RadiusMd);
+            _tabIndicator.Background = LiquidGlassUi.CreateFlatPill(this, LiquidGlassTokens.RadiusMd);
             _tabIndicator.Elevation = 0;
             navHost.AddView(_tabIndicator, new FrameLayout.LayoutParams(0, -1)
             {
-                Gravity = Android.Views.GravityFlags.Start | Android.Views.GravityFlags.Top
+                Gravity = Android.Views.GravityFlags.Start | Android.Views.GravityFlags.CenterVertical
             });
 
             var navRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
             navRow.LayoutParameters = new FrameLayout.LayoutParams(-1, -1);
             _navRow = navRow;
-            // 5 个 tab 文案必须短：导航栏高度固定 Dp(88)，长文案会被截断
-            var tabDef = new[] { new[] { "📦", "安装" }, new[] { "🧰", "工具" }, new[] { "🧩", "应用" }, new[] { "🕘", "最近" }, new[] { "📋", "日志" } };
-            var tabViews = new (LinearLayout root, TextView icon, TextView label)[5];
+            var tabKinds = new[] { FlatIconKind.Install, FlatIconKind.Tools, FlatIconKind.Apps, FlatIconKind.Recent, FlatIconKind.Log };
+            var tabLabels = new[] { "安装", "工具", "应用", "最近", "日志" };
+            var tabViews = new (LinearLayout root, FlatIconView icon, TextView label)[5];
             Color active = Color.White, inactive = GlassMuted;
             for (int i = 0; i < 5; i++)
             {
                 var item = new LinearLayout(this) { Orientation = Orientation.Vertical, LayoutParameters = new LinearLayout.LayoutParams(0, -1, 1f) };
                 try { item.SetGravity(Android.Views.GravityFlags.Center); } catch { }
-                var icon = new TextView(this) { Text = tabDef[i][0], TextSize = 22f, Gravity = Android.Views.GravityFlags.Center };
-                var lbl = new TextView(this) { Text = tabDef[i][1], TextSize = 12f, Gravity = Android.Views.GravityFlags.Center };
-                icon.SetTextColor(inactive);
+                var icon = new FlatIconView(this, tabKinds[i]);
+                icon.SetIconColor(inactive);
+                var lbl = new TextView(this) { Text = tabLabels[i], TextSize = 12f, Gravity = Android.Views.GravityFlags.Center };
                 lbl.SetTextColor(inactive);
-                item.AddView(icon);
+                item.AddView(icon, new LinearLayout.LayoutParams(Dp(24), Dp(24))
+                {
+                    Gravity = Android.Views.GravityFlags.CenterHorizontal,
+                    BottomMargin = Dp(4)
+                });
                 item.AddView(lbl);
                 navRow.AddView(item);
                 tabViews[i] = (item, icon, lbl);
@@ -344,24 +378,24 @@ namespace WinPlayInstaller
                         if (previous >= 0 && previous != idx)
                         {
                             LiquidGlassMotion.AnimateTextColor(tabViews[i].label, inactive, active, LiquidGlassTokens.MotionRegular);
-                            LiquidGlassMotion.AnimateTextColor(tabViews[i].icon, inactive, active, LiquidGlassTokens.MotionRegular);
+                            LiquidGlassMotion.AnimateIconColor(tabViews[i].icon, inactive, active, LiquidGlassTokens.MotionRegular);
                             LiquidGlassMotion.AnimateSelectedIcon(tabViews[i].icon);
                         }
                         else
                         {
                             tabViews[i].label.SetTextColor(active);
-                            tabViews[i].icon.SetTextColor(active);
+                            tabViews[i].icon.SetIconColor(active);
                         }
                     }
                     else if (previous == i)
                     {
                         LiquidGlassMotion.AnimateTextColor(tabViews[i].label, active, inactive, LiquidGlassTokens.MotionFast);
-                        LiquidGlassMotion.AnimateTextColor(tabViews[i].icon, active, inactive, LiquidGlassTokens.MotionFast);
+                        LiquidGlassMotion.AnimateIconColor(tabViews[i].icon, active, inactive, LiquidGlassTokens.MotionFast);
                     }
                     else
                     {
                         tabViews[i].label.SetTextColor(inactive);
-                        tabViews[i].icon.SetTextColor(inactive);
+                        tabViews[i].icon.SetIconColor(inactive);
                     }
                 }
 
@@ -384,9 +418,10 @@ namespace WinPlayInstaller
                     UpdateTabIndicatorBounds();
                     if (_tabWidth > 0f)
                     {
-                        var targetX = idx * _tabWidth;
+                        var inset = Dp(4);
+                        var targetX = idx * _tabWidth + inset;
                         if (previous >= 0 && previous != idx)
-                            LiquidGlassMotion.AnimateTabIndicator(_tabIndicator, previous * _tabWidth, targetX);
+                            LiquidGlassMotion.AnimateTabIndicator(_tabIndicator, previous * _tabWidth + inset, targetX);
                         else
                             _tabIndicator.TranslationX = targetX;
                     }
@@ -414,10 +449,11 @@ namespace WinPlayInstaller
 
             // ============ 右列：日志面板（常驻）============
             var right = new LinearLayout(this) { Orientation = Orientation.Vertical, LayoutParameters = new LinearLayout.LayoutParams(0, -1, 1f) };
-            right.SetPadding(Dp(14), Dp(12), Dp(14), Dp(12));
+            right.SetPadding(Dp(16), Dp(16), Dp(16), Dp(16));
             StyleGlassPanel(right, LiquidGlassTokens.RadiusLg, LiquidGlassLevel.Regular);
             var logTitle = new TextView(this) { Text = "── 操作日志 ──", TextSize = 13f };
             logTitle.SetTextColor(GlassAccent);
+            SetMargins(logTitle, 0, 0, 0, 10);
             right.AddView(logTitle);
             _log = new TextView(this) { TextSize = 11f, Text = "就绪。\n" };
             _log.SetTextColor(GlassLogText);
@@ -482,21 +518,23 @@ namespace WinPlayInstaller
             var tabs = _tabPages != null && _tabPages.Length > 0 ? _tabPages.Length : 5;
             _tabWidth = availW / (float)tabs;
             var lp = _tabIndicator.LayoutParameters as FrameLayout.LayoutParams;
-            var width = (int)Math.Round(_tabWidth);
+            var inset = Dp(4);
+            var width = Math.Max(1, (int)Math.Round(_tabWidth - inset * 2));
+            var height = Math.Max(1, availH - Dp(8));
             if (lp == null)
             {
-                lp = new FrameLayout.LayoutParams(width, availH)
+                lp = new FrameLayout.LayoutParams(width, height)
                 {
-                    Gravity = Android.Views.GravityFlags.Start | Android.Views.GravityFlags.Top
+                    Gravity = Android.Views.GravityFlags.Start | Android.Views.GravityFlags.CenterVertical
                 };
             }
-            if (lp.Width != width || lp.Height != availH)
+            if (lp.Width != width || lp.Height != height)
             {
                 lp.Width = width;
-                lp.Height = availH;
+                lp.Height = height;
                 _tabIndicator.LayoutParameters = lp;
             }
-            _tabIndicator.TranslationX = Math.Max(0, _currentTab) * _tabWidth;
+            _tabIndicator.TranslationX = Math.Max(0, _currentTab) * _tabWidth + inset;
         }
 
         FrameLayout BuildRootGate()
@@ -510,32 +548,37 @@ namespace WinPlayInstaller
                 LeftMargin = Dp(24),
                 RightMargin = Dp(24)
             };
-            card.SetPadding(Dp(24), Dp(28), Dp(24), Dp(24));
+            card.SetPadding(Dp(26), Dp(28), Dp(26), Dp(24));
             StyleGlassPanel(card, LiquidGlassTokens.RadiusLg, LiquidGlassLevel.Focused);
             card.Elevation = Dp(16);
             _rootGateCard = card;
 
-            var icon = new TextView(this) { Text = "🔒", TextSize = 38f, Gravity = Android.Views.GravityFlags.Center };
-            icon.SetTextColor(GlassAccent);
-            card.AddView(icon);
+            var icon = new FlatIconView(this, FlatIconKind.Lock);
+            icon.SetIconColor(GlassAccent);
+            card.AddView(icon, new LinearLayout.LayoutParams(Dp(40), Dp(40))
+            {
+                Gravity = Android.Views.GravityFlags.CenterHorizontal,
+                BottomMargin = Dp(12)
+            });
 
             _rootGateTitle = new TextView(this) { Text = "正在检测 Root 权限…", TextSize = 22f, Gravity = Android.Views.GravityFlags.Center };
             _rootGateTitle.SetTextColor(GlassText);
+            SetMargins(_rootGateTitle, 0, 0, 0, 10);
             card.AddView(_rootGateTitle);
 
             _rootGateMessage = new TextView(this) { Text = "正在验证 SukiSU / KernelSU 授权，请稍候", TextSize = 14f, Gravity = Android.Views.GravityFlags.Center };
             _rootGateMessage.SetTextColor(GlassMuted);
-            _rootGateMessage.SetPadding(0, Dp(10), 0, Dp(18));
+            _rootGateMessage.SetPadding(0, 0, 0, Dp(22));
             card.AddView(_rootGateMessage);
 
             var buttons = new LinearLayout(this) { Orientation = Orientation.Horizontal };
             _rootRetryBtn = new Button(this) { Text = "重新检测", Visibility = Android.Views.ViewStates.Gone };
             _rootRetryBtn.Click += (s, e) => CheckRoot();
-            buttons.AddView(_rootRetryBtn, new LinearLayout.LayoutParams(0, -2, 1f));
+            buttons.AddView(_rootRetryBtn, Weighted());
 
             _rootExitBtn = new Button(this) { Text = "退出", Visibility = Android.Views.ViewStates.Gone };
             _rootExitBtn.Click += (s, e) => Finish();
-            buttons.AddView(_rootExitBtn, new LinearLayout.LayoutParams(0, -2, 1f));
+            buttons.AddView(_rootExitBtn, Weighted(12));
 
             card.AddView(buttons);
             gate.AddView(card);
@@ -1711,34 +1754,34 @@ echo __WINE_EXIT=$RC
         {
             var title = new TextView(this) { Text = "── 应用管理（Wine 包管理器）──", TextSize = 14f };
             title.SetTextColor(GlassAccent);
-            host.AddView(title);
+            Stack(host, title, 6);
 
             _catalogPathHint = new TextView(this) { Text = "包数据库：" + AppCatalog.CatalogPath, TextSize = 11f };
             _catalogPathHint.SetTextColor(GlassMuted);
-            host.AddView(_catalogPathHint);
+            Stack(host, _catalogPathHint, 14);
 
             var installRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
             var install = new Button(this) { Text = "＋ 安装安装包（exe/msi/zip）" };
             install.Click += (s, e) => PickPackageInstaller();
-            installRow.AddView(install, new LinearLayout.LayoutParams(0, -2, 1f));
+            installRow.AddView(install, Weighted());
 
-            var scan = new Button(this) { Text = "🔍 扫描容器应用" };
+            var scan = new Button(this) { Text = "扫描容器应用" };
             scan.Click += (s, e) => { _ = ScanContainerAppsAsync(); };
-            installRow.AddView(scan, new LinearLayout.LayoutParams(0, -2, 1f));
-            host.AddView(installRow);
+            installRow.AddView(scan, Weighted(10));
+            Stack(host, installRow, 10);
 
             var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };
             var reload = new Button(this) { Text = "重新加载" };
             reload.Click += async (s, e) => await RefreshCatalogAsync();
-            row.AddView(reload, new LinearLayout.LayoutParams(0, -2, 1f));
+            row.AddView(reload, Weighted());
 
             var copy = new Button(this) { Text = "复制数据库路径" };
             copy.Click += (s, e) => CopyToClipboard("包数据库路径", AppCatalog.CatalogPath);
-            row.AddView(copy, new LinearLayout.LayoutParams(0, -2, 1f));
-            host.AddView(row);
+            row.AddView(copy, Weighted(10));
+            Stack(host, row, 14);
 
             _forceScriptChk = new CheckBox(this) { Text = "强制脚本方式运行（保证工作目录生效）", TextSize = 13f };
-            host.AddView(_forceScriptChk);
+            Stack(host, _forceScriptChk, 6);
 
             var tip = new TextView(this)
             {
@@ -1746,10 +1789,10 @@ echo __WINE_EXIT=$RC
                 TextSize = 12f
             };
             tip.SetTextColor(GlassWarnText);
-            host.AddView(tip);
+            Stack(host, tip, 16);
 
             _listCatalog = new LinearLayout(this) { Orientation = Orientation.Vertical };
-            host.AddView(_listCatalog);
+            Stack(host, _listCatalog, 4);
         }
 
         /// <summary>构建「最近」页：记录文件路径提示与列表容器。</summary>
@@ -1758,20 +1801,20 @@ echo __WINE_EXIT=$RC
         {
             var title = new TextView(this) { Text = "── 最近使用 ──", TextSize = 14f };
             title.SetTextColor(GlassAccent);
-            host.AddView(title);
+            Stack(host, title, 6);
 
             _recentPathHint = new TextView(this) { Text = "记录文件：" + RecentStore.RecentPath, TextSize = 11f };
             _recentPathHint.SetTextColor(GlassMuted);
-            host.AddView(_recentPathHint);
+            Stack(host, _recentPathHint, 14);
 
             var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };
             var reload = new Button(this) { Text = "刷新" };
             reload.Click += async (s, e) => await RefreshRecentAsync();
-            row.AddView(reload, new LinearLayout.LayoutParams(0, -2, 1f));
-            host.AddView(row);
+            row.AddView(reload, Weighted());
+            Stack(host, row, 14);
 
             _listRecent = new LinearLayout(this) { Orientation = Orientation.Vertical };
-            host.AddView(_listRecent);
+            Stack(host, _listRecent, 4);
         }
 
         /// <summary>构建工具页的「目录映射」区块：映射列表 + 添加映射 + 重新应用盘符。</summary>
@@ -1780,28 +1823,28 @@ echo __WINE_EXIT=$RC
         {
             var title = new TextView(this) { Text = "── 目录映射（给容器加盘符）──", TextSize = 14f };
             title.SetTextColor(GlassAccent);
-            host.AddView(title);
+            Stack(host, title, 6, 20);
 
             var sub = new TextView(this) { Text = "容器盘符 → Android 实际目录（仅做路径重写，不需要 root）", TextSize = 11f };
             sub.SetTextColor(GlassMuted);
-            host.AddView(sub);
+            Stack(host, sub, 10);
 
             _mountList = new LinearLayout(this) { Orientation = Orientation.Vertical };
-            host.AddView(_mountList);
+            Stack(host, _mountList, 6);
 
             var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };
             var add = new Button(this) { Text = "＋ 添加映射" };
             add.Click += (s, e) => ShowAddMountDialog();
-            row.AddView(add, new LinearLayout.LayoutParams(0, -2, 1f));
+            row.AddView(add, Weighted());
 
             var apply = new Button(this) { Text = "重新应用全部盘符" };
             apply.Click += async (s, e) => await ApplyMountsAsync();
-            row.AddView(apply, new LinearLayout.LayoutParams(0, -2, 1f));
-            host.AddView(row);
+            row.AddView(apply, Weighted(10));
+            Stack(host, row, 10, 4);
 
             _mountHint = new TextView(this) { TextSize = 12f };
             _mountHint.SetTextColor(GlassWarnText);
-            host.AddView(_mountHint);
+            Stack(host, _mountHint, 6);
         }
 
         /// <summary>构建工具页的「诊断」区块：详细日志开关、存储访问状态与授权入口。</summary>
@@ -1810,14 +1853,14 @@ echo __WINE_EXIT=$RC
         {
             var title = new TextView(this) { Text = "── 诊断 ──", TextSize = 14f };
             title.SetTextColor(GlassAccent);
-            host.AddView(title);
+            Stack(host, title, 8, 20);
 
             _debugChk = new CheckBox(this) { Text = "详细日志（输出路径重写/盘符/Env/脚本全文）", TextSize = 13f };
             _debugChk.Checked = AppCatalog.Debug;
             _debugChk.CheckedChange += (s, e) => Log(_debugChk.Checked
                 ? "详细日志已开启（本次运行有效；永久生效请改 apps.json 的 debug）"
                 : "详细日志已关闭");
-            host.AddView(_debugChk);
+            Stack(host, _debugChk, 6);
 
             var storage = new TextView(this)
             {
@@ -1825,11 +1868,11 @@ echo __WINE_EXIT=$RC
                 TextSize = 12f
             };
             storage.SetTextColor(GlassMuted);
-            host.AddView(storage);
+            Stack(host, storage, 12);
 
             var grant = new Button(this) { Text = "申请「所有文件访问」权限（可选，便于直读 SD 卡）" };
             grant.Click += (s, e) => EnsureAllFilesAccess();
-            host.AddView(grant);
+            Stack(host, grant, 8);
         }
 
         /// <summary>重新读取清单并刷新界面；失败时保留旧列表不白屏。</summary>
@@ -2320,7 +2363,9 @@ echo __WINE_EXIT=$RC
 
             if (_catalog.Count == 0)
             {
-                _listCatalog.AddView(MakeTip("暂无已管理应用，点上方「＋ 安装安装包」或「扫描容器应用」。"));
+                var emptyTip = MakeTip("暂无已管理应用，点上方「＋ 安装安装包」或「扫描容器应用」。");
+                SetMargins(emptyTip, 0, 8, 0, 8);
+                _listCatalog.AddView(emptyTip);
                 return;
             }
 
@@ -2328,7 +2373,7 @@ echo __WINE_EXIT=$RC
             foreach (var entry in _catalog)
             {
                 var block = BuildCatalogRow(entry);
-                block.LayoutParameters = new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(8) };
+                block.LayoutParameters = new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(12) };
                 _listCatalog.AddView(block);
                 rows.Add(block);
             }
@@ -2342,21 +2387,21 @@ echo __WINE_EXIT=$RC
         LinearLayout BuildCatalogRow(AppEntry entry)
         {
             var block = new LinearLayout(this) { Orientation = Orientation.Vertical };
-            block.SetPadding(Dp(10), Dp(8), Dp(10), Dp(10));
+            block.SetPadding(Dp(12), Dp(10), Dp(12), Dp(12));
             StyleGlassPanel(block, LiquidGlassTokens.RadiusMd, LiquidGlassLevel.Elevated);
 
             var top = new LinearLayout(this) { Orientation = Orientation.Horizontal };
             var open = new Button(this) { Text = "▶ " + entry.DisplayName };
             open.Click += async (s, e) => await LaunchEntryAsync(entry);
-            top.AddView(open, new LinearLayout.LayoutParams(0, -2, 1f));
+            top.AddView(open, Weighted());
 
             var sc = new Button(this) { Text = "快捷" };
             sc.Click += async (s, e) => await CreateShortcutForEntryAsync(entry);
-            top.AddView(sc);
+            top.AddView(sc, Wrap(8));
 
             var edit = new Button(this) { Text = "参数" };
             edit.Click += (s, e) => ShowEntryDialog(entry);
-            top.AddView(edit);
+            top.AddView(edit, Wrap(8));
             block.AddView(top);
 
             var installerInfo = string.IsNullOrWhiteSpace(entry.Installer)
@@ -2366,17 +2411,18 @@ echo __WINE_EXIT=$RC
                 : "安装包：" + entry.Installer;
             var info = new TextView(this) { Text = entry.Exe + "\n" + installerInfo, TextSize = 11f };
             info.SetTextColor(GlassMuted);
+            SetMargins(info, 0, 10, 0, 12);
             block.AddView(info);
 
             var actions = new LinearLayout(this) { Orientation = Orientation.Horizontal };
             var reinstall = new Button(this) { Text = "↻ 重新安装" };
             var target = entry;
             reinstall.Click += (s, e) => { _ = ReinstallPackageAsync(target); };
-            actions.AddView(reinstall, new LinearLayout.LayoutParams(0, -2, 1f));
+            actions.AddView(reinstall, Weighted());
 
-            var del = new Button(this) { Text = "🗑 删除" };
+            var del = new Button(this) { Text = "删除" };
             del.Click += (s, e) => { _ = PromptDeletePackageAsync(target); };
-            actions.AddView(del, new LinearLayout.LayoutParams(0, -2, 1f));
+            actions.AddView(del, Weighted(8));
             block.AddView(actions);
 
             return block;
@@ -2390,7 +2436,9 @@ echo __WINE_EXIT=$RC
 
             if (_recents.Count == 0)
             {
-                _listRecent.AddView(MakeTip("暂无记录，运行任意程序后自动出现。"));
+                var emptyTip = MakeTip("暂无记录，运行任意程序后自动出现。");
+                SetMargins(emptyTip, 0, 8, 0, 8);
+                _listRecent.AddView(emptyTip);
                 return;
             }
 
@@ -2398,13 +2446,13 @@ echo __WINE_EXIT=$RC
             foreach (var item in _recents)
             {
                 var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-                row.SetPadding(Dp(8), Dp(6), Dp(8), Dp(6));
+                row.SetPadding(Dp(10), Dp(10), Dp(10), Dp(10));
                 StyleGlassPanel(row, LiquidGlassTokens.RadiusMd, LiquidGlassLevel.Regular);
-                row.LayoutParameters = new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(6) };
+                row.LayoutParameters = new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(10) };
 
-                var open = new Button(this) { Text = "🕘 " + item.Name + " · " + AppEntry.LastSegment(item.Exe) };
+                var open = new Button(this) { Text = item.Name + " · " + AppEntry.LastSegment(item.Exe) };
                 open.Click += async (s, e) => await LaunchEntryAsync(item.ToAppEntry());
-                row.AddView(open, new LinearLayout.LayoutParams(0, -2, 1f));
+                row.AddView(open, Weighted());
 
                 var del = new Button(this) { Text = "✕" };
                 var target = item;
@@ -2413,7 +2461,7 @@ echo __WINE_EXIT=$RC
                     await RecentStore.RemoveAsync(target.Exe);
                     await RefreshRecentAsync();
                 };
-                row.AddView(del);
+                row.AddView(del, Wrap(8));
 
                 _listRecent.AddView(row);
                 rows.Add(row);
@@ -2431,7 +2479,9 @@ echo __WINE_EXIT=$RC
             var mounts = AppCatalog.Mounts;
             if (mounts.Count == 0)
             {
-                _mountList.AddView(MakeTip("暂无映射，点下方「＋ 添加映射」。"));
+                var emptyTip = MakeTip("暂无映射，点下方「＋ 添加映射」。");
+                SetMargins(emptyTip, 0, 8, 0, 8);
+                _mountList.AddView(emptyTip);
                 if (_mountHint != null)
                     _mountHint.Text = "映射只影响路径翻译，游戏内不会出现对应盘符。";
                 return;
@@ -2440,9 +2490,9 @@ echo __WINE_EXIT=$RC
             foreach (var m in mounts.ToList())
             {
                 var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-                row.SetPadding(Dp(8), Dp(6), Dp(8), Dp(6));
+                row.SetPadding(Dp(10), Dp(10), Dp(10), Dp(10));
                 StyleGlassPanel(row, LiquidGlassTokens.RadiusMd, LiquidGlassLevel.Regular);
-                row.LayoutParameters = new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(6) };
+                row.LayoutParameters = new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(10) };
 
                 var drive = new Button(this) { Text = m.Drive };
                 drive.Click += async (s, e) => await ApplyMountsAsync();
@@ -2450,7 +2500,11 @@ echo __WINE_EXIT=$RC
 
                 var label = new TextView(this) { Text = "→ " + m.AndroidPath, TextSize = 11f };
                 label.SetTextColor(GlassMuted);
-                row.AddView(label, new LinearLayout.LayoutParams(0, -2, 1f));
+                row.AddView(label, new LinearLayout.LayoutParams(0, -2, 1f)
+                {
+                    LeftMargin = Dp(10),
+                    RightMargin = Dp(10)
+                });
 
                 var del = new Button(this) { Text = "✕" };
                 var target = m;
@@ -2497,17 +2551,17 @@ echo __WINE_EXIT=$RC
         void ShowEntryDialog(AppEntry entry)
         {
             var box = new LinearLayout(this) { Orientation = Orientation.Vertical };
-            box.SetPadding(Dp(16), Dp(8), Dp(16), Dp(8));
+            box.SetPadding(Dp(20), Dp(12), Dp(20), Dp(16));
 
-            box.AddView(MakeTip("exe：" + entry.Exe));
-            box.AddView(MakeTip("工作目录：" + entry.ResolvedWorkDir));
-            box.AddView(MakeTip("语言：" + ResolveLang(entry)));
+            Stack(box, MakeTip("exe：" + entry.Exe), 8);
+            Stack(box, MakeTip("工作目录：" + entry.ResolvedWorkDir), 8);
+            Stack(box, MakeTip("语言：" + ResolveLang(entry)), 14);
 
             var argsInput = new EditText(this) { Text = entry.Args ?? "", Hint = "启动参数，如 -windowed", TextSize = 13f };
-            box.AddView(argsInput);
+            Stack(box, argsInput, 12);
 
             var workInput = new EditText(this) { Text = entry.WorkDir ?? "", Hint = "工作目录（留空 = exe 所在文件夹）", TextSize = 13f };
-            box.AddView(workInput);
+            Stack(box, workInput, 4);
 
             new AlertDialog.Builder(this)
                 .SetTitle("程序参数")
@@ -2545,11 +2599,11 @@ echo __WINE_EXIT=$RC
             pathInput.Focusable = false;
 
             var box = new LinearLayout(this) { Orientation = Orientation.Vertical };
-            box.SetPadding(Dp(16), Dp(8), Dp(16), Dp(8));
-            box.AddView(MakeTip("选择容器盘符："));
-            box.AddView(spinner);
-            box.AddView(MakeTip("映射到 Android 目录："));
-            box.AddView(pathInput);
+            box.SetPadding(Dp(20), Dp(12), Dp(20), Dp(16));
+            Stack(box, MakeTip("选择容器盘符："), 8);
+            Stack(box, spinner, 14);
+            Stack(box, MakeTip("映射到 Android 目录："), 8);
+            Stack(box, pathInput, 4);
 
             new AlertDialog.Builder(this)
                 .SetTitle("添加目录映射")

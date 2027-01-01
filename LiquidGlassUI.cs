@@ -257,6 +257,145 @@ namespace WinPlayInstaller
         }
     }
 
+    internal enum FlatIconKind
+    {
+        Install,
+        Tools,
+        Apps,
+        Recent,
+        Log,
+        Lock
+    }
+
+    // Flat monochrome line icon: single stroke color, no gradient/shadow/emoji.
+    internal sealed class FlatIconView : Android.Views.View
+    {
+        readonly FlatIconKind _kind;
+        readonly float _density;
+        readonly Paint _paint = new Paint(PaintFlags.AntiAlias);
+        Color _iconColor = LiquidGlassTokens.TextSecondary;
+        readonly RectF _arcRect = new RectF();
+        readonly Path _path = new Path();
+
+        public FlatIconView(Context context, FlatIconKind kind) : base(context)
+        {
+            _kind = kind;
+            _density = context?.Resources?.DisplayMetrics?.Density ?? 1f;
+            _paint.StrokeCap = Paint.Cap.Round;
+            _paint.StrokeJoin = Paint.Join.Round;
+        }
+
+        public void SetIconColor(Color color)
+        {
+            if (_iconColor == color) return;
+            _iconColor = color;
+            Invalidate();
+        }
+
+        protected override void OnDraw(Canvas canvas)
+        {
+            base.OnDraw(canvas);
+            var w = (float)Width;
+            var h = (float)Height;
+            if (w <= 0 || h <= 0) return;
+
+            _paint.Color = _iconColor;
+            _paint.StrokeWidth = Math.Min(2.1f * _density, Math.Min(w, h) * 0.12f);
+            _paint.SetStyle(Paint.Style.Stroke);
+
+            switch (_kind)
+            {
+                case FlatIconKind.Install:
+                    canvas.DrawLine(w * 0.5f, h * 0.16f, w * 0.5f, h * 0.6f, _paint);
+                    canvas.DrawLine(w * 0.34f, h * 0.44f, w * 0.5f, h * 0.61f, _paint);
+                    canvas.DrawLine(w * 0.66f, h * 0.44f, w * 0.5f, h * 0.61f, _paint);
+                    _path.Reset();
+                    _path.MoveTo(w * 0.18f, h * 0.64f);
+                    _path.LineTo(w * 0.18f, h * 0.8f);
+                    _path.LineTo(w * 0.82f, h * 0.8f);
+                    _path.LineTo(w * 0.82f, h * 0.64f);
+                    canvas.DrawPath(_path, _paint);
+                    break;
+                case FlatIconKind.Tools:
+                    canvas.DrawLine(w * 0.18f, h * 0.26f, w * 0.82f, h * 0.26f, _paint);
+                    canvas.DrawLine(w * 0.18f, h * 0.5f, w * 0.82f, h * 0.5f, _paint);
+                    canvas.DrawLine(w * 0.18f, h * 0.74f, w * 0.82f, h * 0.74f, _paint);
+                    canvas.DrawCircle(w * 0.38f, h * 0.26f, w * 0.065f, _paint);
+                    canvas.DrawCircle(w * 0.64f, h * 0.5f, w * 0.065f, _paint);
+                    canvas.DrawCircle(w * 0.32f, h * 0.74f, w * 0.065f, _paint);
+                    break;
+                case FlatIconKind.Apps:
+                    var cell = w * 0.235f;
+                    var gap = w * 0.095f;
+                    var r = w * 0.045f;
+                    canvas.DrawRoundRect(new RectF(w * 0.2f, h * 0.2f, w * 0.2f + cell, h * 0.2f + cell), r, r, _paint);
+                    canvas.DrawRoundRect(new RectF(w * 0.2f + cell + gap, h * 0.2f, w * 0.2f + cell * 2 + gap, h * 0.2f + cell), r, r, _paint);
+                    canvas.DrawRoundRect(new RectF(w * 0.2f, h * 0.2f + cell + gap, w * 0.2f + cell, h * 0.2f + cell * 2 + gap), r, r, _paint);
+                    canvas.DrawRoundRect(new RectF(w * 0.2f + cell + gap, h * 0.2f + cell + gap, w * 0.2f + cell * 2 + gap, h * 0.2f + cell * 2 + gap), r, r, _paint);
+                    break;
+                case FlatIconKind.Recent:
+                    canvas.DrawCircle(w * 0.5f, h * 0.5f, w * 0.32f, _paint);
+                    canvas.DrawLine(w * 0.5f, h * 0.28f, w * 0.5f, h * 0.5f, _paint);
+                    canvas.DrawLine(w * 0.5f, h * 0.5f, w * 0.65f, h * 0.59f, _paint);
+                    break;
+                case FlatIconKind.Log:
+                    var docR = w * 0.07f;
+                    canvas.DrawRoundRect(new RectF(w * 0.24f, h * 0.14f, w * 0.76f, h * 0.86f), docR, docR, _paint);
+                    canvas.DrawLine(w * 0.36f, h * 0.34f, w * 0.64f, h * 0.34f, _paint);
+                    canvas.DrawLine(w * 0.36f, h * 0.5f, w * 0.64f, h * 0.5f, _paint);
+                    canvas.DrawLine(w * 0.36f, h * 0.66f, w * 0.56f, h * 0.66f, _paint);
+                    break;
+                case FlatIconKind.Lock:
+                    canvas.DrawRoundRect(new RectF(w * 0.24f, h * 0.46f, w * 0.76f, h * 0.84f), w * 0.07f, w * 0.07f, _paint);
+                    _arcRect.Set(w * 0.32f, h * 0.16f, w * 0.68f, h * 0.54f);
+                    canvas.DrawArc(_arcRect, 180f, 180f, false, _paint);
+                    canvas.DrawLine(w * 0.34f, h * 0.35f, w * 0.34f, h * 0.48f, _paint);
+                    canvas.DrawLine(w * 0.66f, h * 0.35f, w * 0.66f, h * 0.48f, _paint);
+                    _paint.SetStyle(Paint.Style.Fill);
+                    canvas.DrawCircle(w * 0.5f, h * 0.64f, w * 0.04f, _paint);
+                    break;
+            }
+        }
+    }
+
+    internal sealed class LiquidFlatPillDrawable : Drawable
+    {
+        readonly Paint _fill = new Paint(PaintFlags.AntiAlias);
+        readonly Paint _stroke = new Paint(PaintFlags.AntiAlias);
+        readonly float _radiusPx;
+        readonly RectF _rect = new RectF();
+
+        public LiquidFlatPillDrawable(float radiusPx, float density)
+        {
+            _radiusPx = radiusPx;
+            _fill.Color = Color.Argb(52, 125, 211, 252);
+            _stroke.SetStyle(Paint.Style.Stroke);
+            _stroke.StrokeWidth = Math.Max(1f, density);
+            _stroke.Color = Color.Argb(58, 255, 255, 255);
+        }
+
+        public override int Opacity => (int)Format.Translucent;
+
+        public override void SetAlpha(int alpha)
+        {
+        }
+
+        public override void SetColorFilter(ColorFilter colorFilter)
+        {
+        }
+
+        public override void Draw(Canvas canvas)
+        {
+            var w = (float)Bounds.Width();
+            var h = (float)Bounds.Height();
+            if (w <= 0 || h <= 0) return;
+            var r = Math.Min(_radiusPx, Math.Min(w, h) * 0.5f);
+            _rect.Set(0.5f, 0.5f, w - 0.5f, h - 0.5f);
+            canvas.DrawRoundRect(_rect, r, r, _fill);
+            canvas.DrawRoundRect(_rect, r, r, _stroke);
+        }
+    }
+
     internal sealed class LiquidBackdropDrawable : Drawable
     {
         readonly Paint _paint = new Paint(PaintFlags.AntiAlias);
@@ -314,6 +453,12 @@ namespace WinPlayInstaller
         {
             var density = context.Resources.DisplayMetrics.Density;
             return new LiquidGlassDrawable(level, radiusDp * density, density);
+        }
+
+        public static Drawable CreateFlatPill(Context context, float radiusDp)
+        {
+            var density = context?.Resources?.DisplayMetrics?.Density ?? 1f;
+            return new LiquidFlatPillDrawable(radiusDp * density, density);
         }
 
         public static Drawable CreateBackdrop() => new LiquidBackdropDrawable();
@@ -453,12 +598,11 @@ namespace WinPlayInstaller
                 .Start();
         }
 
-        public static void AnimateTextColor(TextView view, Color from, Color to, int duration = LiquidGlassTokens.MotionRegular)
+        static void AnimateColor(Context context, Action<Color> apply, Color from, Color to, int duration)
         {
-            if (view == null) return;
-            if (!AnimationsEnabled(view.Context))
+            if (!AnimationsEnabled(context))
             {
-                view.SetTextColor(to);
+                apply(to);
                 return;
             }
             var animator = ValueAnimator.OfFloat(0f, 1f);
@@ -467,9 +611,21 @@ namespace WinPlayInstaller
             animator.Update += (s, e) =>
             {
                 var t = (float)e.Animation.AnimatedFraction;
-                view.SetTextColor(LerpColor(from, to, t));
+                apply(LerpColor(from, to, t));
             };
             animator.Start();
+        }
+
+        public static void AnimateTextColor(TextView view, Color from, Color to, int duration = LiquidGlassTokens.MotionRegular)
+        {
+            if (view == null) return;
+            AnimateColor(view.Context, c => view.SetTextColor(c), from, to, duration);
+        }
+
+        public static void AnimateIconColor(FlatIconView view, Color from, Color to, int duration = LiquidGlassTokens.MotionRegular)
+        {
+            if (view == null) return;
+            AnimateColor(view.Context, c => view.SetIconColor(c), from, to, duration);
         }
 
         static Color LerpColor(Color from, Color to, float t)
